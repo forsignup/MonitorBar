@@ -1,7 +1,7 @@
 {
   "name": "MonitorBar",
   "identifier": "io.github.binaryify.MonitorBar",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "copyright": "Copyright © 2026 binaryify",
   "out": "build",
   "i18n": {

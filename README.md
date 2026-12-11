@@ -14,11 +14,11 @@ A menu bar (macOS) and tray (Windows) app to manage your monitor — <a href="#e
 
 ## 为什么做这个
 
-REDMI 显示器不支持 DDC/CI。
+Mac 上常见的显示器工具（MonitorControl、BetterDisplay、Lunar 等）都靠 DDC/CI 控制显示器，所以在不支持 DDC/CI 的显示器（如 REDMI 显示器）上切换不了输入源，也调不了音量。
 
-Mac 上常见的显示器工具（MonitorControl、BetterDisplay、Lunar 等）都靠 DDC/CI 控制显示器，所以在 REDMI 显示器上切换不了输入源，也调不了音量。
+MonitorBar 管理接到这台电脑上的外接显示器：支持 DDC/CI 的显示器用 DDC/CI 调硬件背光、切换输入源、调节音量；软件调光、色温、分辨率、屏幕时间这些通用功能任何显示器都能用。它有 Mac 和 Windows 两个版本：两台电脑接在同一台显示器上时，在任意一台上都能一键切到另一台。
 
-不过 REDMI 显示器内置澎湃 OS，开机时会在局域网提供一个遥控接口。MonitorBar 通过这个接口切换输入源（包括 DP 和 USB-C）、调节音量，不依赖 DDC/CI。软件调光、色温、分辨率、屏幕时间这些通用功能也一起做了进去，并且有 Mac 和 Windows 两个版本：两台电脑接在同一台显示器上时，在任意一台上都能一键切到另一台。
+早期版本借澎湃 OS 显示器的局域网遥控接口在不支持 DDC/CI 的显示器上切换输入源、调节音量，这个版本已移除该通道：MonitorBar 不再扫描局域网，也不再通过网络控制显示器。不支持 DDC/CI 的显示器现在只能用软件调光、色温、场景、分辨率与屏幕时间。
 
 MonitorBar 只在 REDMI 显示器 G Pro 27U 2026 上测试过，不保证在你的显示器上能正常工作：不同型号的接口、输入源编号可能不一样。如果不能用，可以借助 AI 编程工具来适配：先运行 `MonitorBar --probe` 看看它识别到了什么，再让 AI 参照下面的[适配其他显示器](#适配其他显示器)一节修改代码。
 
@@ -28,13 +28,11 @@ MonitorBar 只在 REDMI 显示器 G Pro 27U 2026 上测试过，不保证在你�
 | --- | --- |
 | 概览 | 当前分辨率与刷新率、**切换输入源**、软件亮度、**显示器音量**、场景（日间 / 阅读 / 观影 / 夜间） |
 | 画面 | 场景、**跟随 MacBook 内屏亮度**、**按时间自动切换白天 / 夜晚场景**、色温（减少蓝光）、一键恢复、**亮度与音量快捷键** |
-| 分辨率 | **一键切换 4K 160Hz / 1080p 320Hz**（澎湃 OS 双模显示器）、刷新率切换，HiDPI（仅 macOS）与标准分辨率列表 |
+| 分辨率 | 刷新率切换，HiDPI（仅 macOS）与标准分辨率列表 |
 | 屏幕时间 | 今日亮屏与使用时长，最近 7 天柱状图 |
 
-- **切换输入源、调音量不需要 DDC/CI**：澎湃 OS 显示器（如 REDMI 显示器 G Pro 27U 2026）在局域网提供遥控接口，MonitorBar 自动发现并使用它。Mac 和 Windows 接在同一台显示器的不同接口上时，两边都能一键切到对方。
 - **多台外接显示器**：面板顶部切换目标显示器，每台的亮度、色温、场景、DDC 画面设置、输入源、音量、分辨率与自动切换各自独立，跨启动、跨重插保留；只有一台外接时界面与 1.11 完全相同。屏幕时间仍是整机口径：任意外接显示器亮着就计时。
-- **一键切换 320Hz 竞技模式**：G Pro 27U 这类双模显示器在 4K 160Hz 和 1080p 320Hz 之间切换要换 EDID，原本只能在显示器菜单里操作。连上澎湃 OS 局域网接口时，「分辨率」页一键切换，不用碰显示器；切换后系统会在几秒内重新识别显示器。
-- **支持 DDC/CI 的显示器**：自动用 DDC/CI 调硬件背光，切换输入源、调音量，并显示对比度、锐度、RGB 增益等显示器回应的设置。
+- **支持 DDC/CI 的显示器**：自动用 DDC/CI 调硬件背光，切换输入源、调音量，并显示对比度、锐度、RGB 增益等显示器回应的设置。Mac 和 Windows 接在同一台显示器的不同接口上时，两边都能一键切到对方。
 - **软件调光与色温**通过显卡的 Gamma 表实现，任何连接线、任何显示器都能用。
 - **组合亮度**（支持 DDC/CI 的显示器）：一个滑块管到底，50% 以上调硬件背光，50% 以下背光停在最低、改用软件调光继续压暗，比显示器自身的最低亮度更暗。
 - **快捷键**：默认 ⌃⌥↑ / ⌃⌥↓ 调亮度、⌃⌥⇧↑ / ⌃⌥⇧↓ 调音量（Windows 上是 Ctrl+Alt），在「画面」页点一下就能录制新的组合键，或按 Delete 清除；F1–F12 可以单独作为快捷键。显示器的每个输入源也可以录制一个快捷键（默认未设置），按下即切换。「静音 / 取消静音」同样可以录制（比如 F10），再按一次恢复静音前的音量。
@@ -48,13 +46,12 @@ MonitorBar 只在 REDMI 显示器 G Pro 27U 2026 上测试过，不保证在你�
 
 ### 普通显示器也能用
 
-不是澎湃 OS、也不支持 DDC/CI 的显示器同样可以用 MonitorBar，只是功能少一些：
+不支持 DDC/CI 的显示器同样可以用 MonitorBar，只是功能少一些：
 
 | 显示器 | 可用 | 不可用 |
 | --- | --- | --- |
-| 澎湃 OS 显示器 | 输入源、音量、软件调光、色温、场景、分辨率、屏幕时间 | 硬件背光（除非同时支持 DDC/CI） |
 | 支持 DDC/CI 的显示器 | 全部功能，亮度调的是硬件背光 | — |
-| 两者都不支持的普通显示器 | 软件调光、色温、场景与自动切换、分辨率与刷新率、屏幕时间 | 切换输入源、调音量、硬件背光、跟随内屏亮度 |
+| 不支持 DDC/CI 的普通显示器 | 软件调光、色温、场景与自动切换、分辨率与刷新率、屏幕时间 | 切换输入源、调音量、硬件背光、跟随内屏亮度 |
 
 软件调光只是让画面变暗，背光亮度不变，所以调得很暗时对比度会下降。不确定显示器支持哪些通道时，运行 `MonitorBar --probe` 查看。
 
@@ -62,7 +59,7 @@ MonitorBar 只在 REDMI 显示器 G Pro 27U 2026 上测试过，不保证在你�
 
 从 [Releases](https://github.com/binaryify/MonitorBar/releases) 或 [CI 产物](https://github.com/binaryify/MonitorBar/actions) 下载：
 
-- **macOS**（Apple Silicon / Intel，macOS 12+）：打开 `.dmg`，把 MonitorBar 拖进「应用程序」。应用未签名，首次打开需右键 → 打开。第一次连接显示器时允许「查找本地网络上的设备」。
+- **macOS**（Apple Silicon / Intel，macOS 12+）：打开 `.dmg`，把 MonitorBar 拖进「应用程序」。应用未签名，首次打开需右键 → 打开。
 - **Windows 10 / 11**：把 `MonitorBar.exe` 和同目录的 `icon.png` 放到任意文件夹（推荐 `%LOCALAPPDATA%\Programs\MonitorBar`）后运行。托盘图标默认在 `^` 溢出区，可拖到任务栏常驻。
 
 开机自启：默认关闭，由用户自己选择开启——面板右上角「⋯」→「登录时启动」，或命令行 `MonitorBar --open-at-login on`（`off` 关闭）。
@@ -71,24 +68,22 @@ MonitorBar 只在 REDMI 显示器 G Pro 27U 2026 上测试过，不保证在你�
 
 ```bash
 MonitorBar --show                 # 启动并打开面板（程序已运行时，再次启动也会打开面板）
-MonitorBar --probe                # 逐台打印显示器身份、接口、分辨率、DDC/CI 读数与局域网配对
+MonitorBar --probe                # 逐台打印显示器身份、接口、分辨率与 DDC/CI 读数
 MonitorBar --open-at-login on     # 开机自启（off 关闭）
 MonitorBar --update               # 检查并安装新版本
 ```
 
 ## 工作原理
 
-MonitorBar 有三条控制显示器的通道，每台显示器各自探测，哪条可用就用哪条：
+MonitorBar 有两条控制显示器的通道，每台显示器各自探测，哪条可用就用哪条：
 
 | 通道 | 能做什么 | 条件 |
 | --- | --- | --- |
-| 局域网遥控 | 切换输入源、调音量 | 澎湃 OS 显示器，与电脑在同一网络 |
 | DDC/CI | 硬件背光、输入源、音量、对比度等 | 显示器支持 DDC/CI（部分需在显示器菜单开启） |
 | 显卡 Gamma 表 | 软件调光、色温 | 任何显示器 |
 
-输入源和音量优先走局域网，其次 DDC/CI；亮度有 DDC/CI 时调硬件背光，否则用软件调光。目标显示器的通道立即探测，其余显示器在后台串行探测，面板不会因此卡住。
+输入源和音量走 DDC/CI；亮度有 DDC/CI 时调硬件背光，否则用软件调光。目标显示器的通道立即探测，其余显示器在后台串行探测，面板不会因此卡住。
 
-- **局域网遥控**：澎湃 OS 的 6095 端口提供 `getsources`（输入源列表）、`changesource2`（按编号切换，能切到 DP / USB-C）、`getvolume`、`keyevent`（遥控按键，音量 ±1）。扫描所在 /24 网段会收集所有响应的显示器，显示器名称与设备名称唯一匹配时自动配对；同名时在「概览」页手动选择，按显示器身份记住地址。
 - **DDC/CI**：macOS 通过 IOAVService 读写显示器的 I2C 总线（Apple Silicon）；每台显示器用 `IOAVServiceCopyEDID` 读到的 EDID 与系统显示的厂商 / 型号 / 序列号对应，对应不上的那台标记为「仅软件调光」，不会写到另一台的 I2C 总线上。Intel Mac 走帧缓冲的 I2C 总线。Windows 通过系统的 Monitor Configuration API（dxva2），按 `HMONITOR` 对应到物理显示器。输入源列表取自显示器的 MCCS 能力字符串。
 - **macOS**：通过 [purego](https://github.com/ebitengine/purego) 调用 CoreGraphics、IOKit、AppKit（无 cgo）。
 - **Windows**：通过 `syscall` 调用 user32、gdi32、dxva2、powrprof。
@@ -104,9 +99,9 @@ MonitorBar 有三条控制显示器的通道，每台显示器各自探测，哪
 
 ## 已知限制
 
-- 同型号且序列号为 0 的显示器只能靠接口位置区分。把线换到另一个接口后，那台显示器会被当作新显示器，原来的亮度、色温、网络地址等设置不再匹配。
+- 同型号且序列号为 0 的显示器只能靠接口位置区分。把线换到另一个接口后，那台显示器会被当作新显示器，原来的亮度、色温等设置不再匹配。
 - 镜像集里的副本与虚拟显示器（DisplayLink、远程桌面）不会出现在切换器里，也不被管理。
-- 首次打开面板时，非目标显示器的通道在后台探测，切换器里会短暂显示「检测中」。
+- 首次遇到某台显示器（或它换了接口）时，DDC/CI 通道在后台探测一次，切换器里会短暂显示「检测中」；结果按显示器保存，之后启动直接复用，不再重复探测。需要重新探测时用「⋯」菜单里的「重新检测显示器」。
 
 <p align="center"><img src="docs/screenshots/windows.png" width="300" alt="Windows 11 上的面板"><br><sub>Windows 11 上的面板</sub></p>
 
@@ -132,18 +127,16 @@ git tag v1.0.0 && git push origin v1.0.0
 | `main.go` / `app.go` | 入口、托盘图标、弹出面板的尺寸与位置 |
 | `store.go` | 状态与动作：只在主线程读写，网络请求在 goroutine 中，结果经 `post` 回到主线程 |
 | `panel.go` / `tabs.go` / `widgets.go` / `icons.go` | 界面 |
-| `internal/mitv` | 澎湃 OS 局域网接口与发现 |
 | `internal/display` | 平台层：显示器信息、分辨率、Gamma、DDC/CI、亮屏与空闲时间 |
 | `internal/usage` | 屏幕时间，每 30 秒采样，保留 60 天 |
 | `internal/schedule` | 自动切换：按设定时间判断白天或夜晚 |
 
 ## 适配其他显示器
 
-先运行 `MonitorBar --probe`，它会打印显示器名称、原生分辨率、DDC/CI 的读数与能力字符串，以及局域网发现结果。再按情况修改：
+先运行 `MonitorBar --probe`，它会打印显示器名称、原生分辨率、DDC/CI 的读数与能力字符串。再按情况修改：
 
 - **支持 DDC/CI，但某些设置不对**：VCP 编码在 `internal/display/ddc.go`，输入源名称在 `InputName`（个别型号与 MCCS 不一致的，加到 `inputOverrides`），面板显示哪些设置在 `store.go` 的 `controlCatalog`。
 - **DDC/CI 没有响应**：先在显示器菜单里找 DDC/CI 开关。macOS 的读写协议在 `internal/display/ddc_darwin.go`，Windows 在 `ddc_windows.go`。注意部分 Mac 的 HDMI 口不传 DDC/CI，可改用 DP 或 USB-C 连接。
-- **其他品牌的局域网接口**：参照 `internal/mitv` 写一个新的通道，在 `store.go` 里接入输入源和音量的路由（`sources`、`selectInput`、`setVolume`）。
 
 ## 致谢
 
@@ -153,7 +146,7 @@ git tag v1.0.0 && git push origin v1.0.0
 
 ## English
 
-REDMI monitors do not support DDC/CI, so the usual tools (MonitorControl, BetterDisplay, Lunar) cannot switch their inputs. They run HyperOS, though, whose LAN remote API can, DP and USB-C included. MonitorBar manages every external monitor from the macOS menu bar or the Windows notification area: the panel switches the target monitor, and each one keeps its own brightness, color temperature, scenes, DDC picture settings, input, volume, resolution and auto switching. Screen time stays whole-machine: any managed monitor being on counts. It switches inputs and changes volume over the LAN remote API of Xiaomi HyperOS monitors, or over DDC/CI on monitors that support it (backlight and picture controls too), dims and warms the picture through the gamma table, switches resolutions and refresh rates, and tracks screen time. Known limits: two monitors of the same model with serial number 0 are told apart by port, so moving a cable loses that monitor's settings; mirrored copies and virtual displays (DisplayLink, remote desktops) are not listed. Monitors with neither HyperOS nor DDC/CI work too, with fewer features: dimming, color temperature, scenes, resolutions and screen time still work, while input switching, volume and hardware backlight do not. It is one Go codebase built with [mygo](https://mygo.egoist.dev/), drawing native UI on both platforms; the Windows build cross-compiles from a Mac. See [Development](#开发) for build commands.
+MonitorBar manages every external monitor attached to the computer from the macOS menu bar or the Windows notification area: the panel switches the target monitor, and each one keeps its own brightness, color temperature, scenes, DDC picture settings, input, volume, resolution and auto switching. Monitors that support DDC/CI get hardware backlight, input switching, volume and picture controls over DDC/CI; every monitor gets dimming and color temperature through the gamma table, resolution and refresh rate switching, and screen time, which stays whole-machine: any managed monitor being on counts. Monitors without DDC/CI work with fewer features: dimming, color temperature, scenes, resolutions and screen time still work, while input switching, volume and hardware backlight do not. An earlier version drove such monitors over the LAN remote API of Xiaomi HyperOS displays; that channel is gone — MonitorBar never scans the network and never controls a display over it. Known limits: two monitors of the same model with serial number 0 are told apart by port, so moving a cable loses that monitor's settings; mirrored copies and virtual displays (DisplayLink, remote desktops) are not listed. It is one Go codebase built with [mygo](https://mygo.egoist.dev/), drawing native UI on both platforms; the Windows build cross-compiles from a Mac. See [Development](#开发) for build commands.
 
 ## 许可证
 

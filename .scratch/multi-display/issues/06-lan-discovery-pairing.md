@@ -1,6 +1,6 @@
 # 06 局域网全量发现与配对
 
-Status: ready-for-agent
+Status: wontfix
 Blocked by: 03
 
 ## 背景
@@ -26,3 +26,7 @@ Blocked by: 03
 ## 备注
 
 `IsMonitor()` 会各自发请求，全量扫描时注意并发上限，别把 /24 扫成雪崩（沿用现在的 goroutine 池规模即可）。设备名可能被用户改名，因此自动配对失败不是错误，只是需要手动。
+
+## Comments
+
+- 2026-12-11 wontfix：维护者决定彻底移除局域网遥控通道——MonitorBar 不再扫描局域网，也不再通过网络控制显示器。已实现的 `DiscoverAll` 全量发现、名称自动配对与配对卡片随之整体删除（`internal/mitv` 包已移除）；设置里的网络配对地址与扫描缓存作废。输入源与音量只走 DDC/CI。详见 [spec「通道」](../spec.md) 与 CHANGELOG 2.0 条目。
