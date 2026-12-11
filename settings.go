@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+
+	"github.com/binaryify/MonitorBar/internal/display"
 )
 
 // settingsVersion 2 keeps one record per monitor, keyed by its identity, and
@@ -34,7 +36,6 @@ type settings struct {
 	// readable for an older build after a rollback.
 	SoftBrightness float64 `json:"softBrightness"` // gamma %, 20...100
 	Warmth         float64 `json:"warmth"`         // 0...100
-	NetworkHost    string  `json:"networkHost"`    // the display found last time
 	AutoSwitch     bool    `json:"autoSwitch"`
 	DayScene       string  `json:"dayScene"`
 	NightScene     string  `json:"nightScene"`
@@ -46,12 +47,11 @@ type settings struct {
 	path string
 }
 
-// monitorPrefs are one monitor's choices: its picture, its LAN remote and
-// its automatic switching.
+// monitorPrefs are one monitor's choices: its picture and its automatic
+// switching.
 type monitorPrefs struct {
 	SoftBrightness float64 `json:"softBrightness"` // gamma %, 20...100
 	Warmth         float64 `json:"warmth"`         // 0...100
-	NetworkHost    string  `json:"networkHost,omitempty"`
 
 	FollowBuiltin bool    `json:"followBuiltin"`
 	FollowMin     float64 `json:"followMin"`
@@ -61,6 +61,38 @@ type monitorPrefs struct {
 	DayScene   string `json:"dayScene"`
 	NightScene string `json:"nightScene"`
 	AutoPeriod string `json:"autoPeriod,omitempty"` // the period whose scene was applied last
+
+	// Probe is what the last detection found, so the next launch doesn't
+	// probe the monitor again.
+	Probe *monitorProbe `json:"probe,omitempty"`
+}
+
+// monitorProbe is the last detection's result for one monitor: which control
+// channels answered and what they reported. The menu's detect action
+// replaces it.
+type monitorProbe struct {
+	DDC *ddcProbe `json:"ddc,omitempty"`
+}
+
+// ddcProbe is the monitor's DDC/CI channel as last detected: whether it
+// answered, and the values it showed.
+type ddcProbe struct {
+	Supported     bool             `json:"supported"`
+	Brightness    float64          `json:"brightness,omitempty"` // 0...100
+	BrightnessMax int              `json:"brightnessMax,omitempty"`
+	Volume        float64          `json:"volume,omitempty"` // 0...100
+	VolumeMax     int              `json:"volumeMax,omitempty"`
+	HasVolume     bool             `json:"hasVolume,omitempty"`
+	Input         int              `json:"input,omitempty"` // the input it reported or the user chose
+	Inputs        []display.Source `json:"inputs,omitempty"`
+	Controls      []ddcControl     `json:"controls,omitempty"`
+}
+
+// ddcControl is one picture control and the value it showed.
+type ddcControl struct {
+	Code  int     `json:"code"`
+	Value float64 `json:"value"`
+	Max   int     `json:"max"`
 }
 
 // defaultMonitorPrefs are what a monitor starts with: full software
@@ -73,7 +105,6 @@ func defaultMonitorPrefs() monitorPrefs {
 func (s *settings) legacyPrefs() monitorPrefs {
 	p := defaultMonitorPrefs()
 	p.SoftBrightness, p.Warmth = s.SoftBrightness, s.Warmth
-	p.NetworkHost = s.NetworkHost
 	p.FollowBuiltin, p.FollowMin, p.FollowMax = s.FollowBuiltin, s.FollowMin, s.FollowMax
 	p.AutoSwitch, p.DayScene, p.NightScene, p.AutoPeriod = s.AutoSwitch, s.DayScene, s.NightScene, s.AutoPeriod
 	return p

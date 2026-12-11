@@ -55,7 +55,7 @@ func TestMigrateV1(t *testing.T) {
 	if p == nil {
 		t.Fatal("no record for the first display")
 	}
-	if p.SoftBrightness != 64 || p.Warmth != 35 || p.NetworkHost != "192.168.1.23" {
+	if p.SoftBrightness != 64 || p.Warmth != 35 {
 		t.Errorf("picture = %+v", *p)
 	}
 	if !p.FollowBuiltin || p.FollowMin != 15 || p.FollowMax != 85 {
@@ -139,7 +139,7 @@ func TestMigrateWaitsForAnExternalDisplay(t *testing.T) {
 	s.save()
 
 	again := loadSettings()
-	if !again.needsMigration() || again.SoftBrightness != 64 || again.NetworkHost != "192.168.1.23" {
+	if !again.needsMigration() || again.SoftBrightness != 64 {
 		t.Errorf("after saving before a display appeared: %+v", again)
 	}
 	if !again.adoptLegacy("0001:0002:00000003") {
@@ -171,13 +171,13 @@ func TestV2RoundTrip(t *testing.T) {
   "version": 2,
   "selected": "a",
   "monitors": {
-    "a": {"softBrightness": 70, "warmth": 10, "networkHost": "192.168.1.4", "followBuiltin": true, "followMin": 20, "followMax": 90, "autoSwitch": true, "dayScene": "reading", "nightScene": "movie", "autoPeriod": "night"},
+    "a": {"softBrightness": 70, "warmth": 10, "followBuiltin": true, "followMin": 20, "followMax": 90, "autoSwitch": true, "dayScene": "reading", "nightScene": "movie", "autoPeriod": "night"},
     "b": {"softBrightness": 30, "warmth": 60}
   }
 }`)
 	s := loadSettings()
 	p := s.monitor("a")
-	if p.SoftBrightness != 70 || p.Warmth != 10 || p.NetworkHost != "192.168.1.4" ||
+	if p.SoftBrightness != 70 || p.Warmth != 10 ||
 		!p.FollowBuiltin || p.FollowMin != 20 || p.FollowMax != 90 ||
 		!p.AutoSwitch || p.DayScene != "reading" || p.NightScene != "movie" || p.AutoPeriod != "night" {
 		t.Errorf("a = %+v", *p)

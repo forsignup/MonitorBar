@@ -78,6 +78,9 @@ func (a *app) ready(show bool) {
 		for range time.Tick(usage.Interval) {
 			mygo.RunOnMain(func() {
 				a.s.recordUsage()
+				// A display that woke or was plugged since the last tick,
+				// and whose wake fired no event, gets its probe now.
+				a.s.detectNew()
 				a.s.redraw()
 			})
 		}
@@ -96,7 +99,7 @@ func (a *app) ready(show bool) {
 	a.s.bindShortcuts = true
 	a.s.registerShortcuts()
 	a.s.syncMediaKeys()
-	a.s.detect()
+	a.s.detectNew()
 	a.s.autoCheck()
 	go func() { // the built-in display's brightness, for following it, and the media keys' permission
 		for range time.Tick(time.Second) {
@@ -110,13 +113,6 @@ func (a *app) ready(show bool) {
 					a.s.redraw()
 				}
 			})
-		}
-	}()
-	go func() { // a newer version: soon after launch, then every few hours
-		time.Sleep(10 * time.Second)
-		for {
-			mygo.RunOnMain(func() { a.s.checkUpdate(false) })
-			time.Sleep(6 * time.Hour)
 		}
 	}()
 	// Open the panel on the first launch (or with --show) so new users find the icon.

@@ -17,7 +17,6 @@ import (
 
 	"github.com/binaryify/MonitorBar/internal/display"
 	"github.com/binaryify/MonitorBar/internal/mediakeys"
-	"github.com/binaryify/MonitorBar/internal/mitv"
 	"github.com/binaryify/MonitorBar/internal/usage"
 	"github.com/binaryify/MonitorBar/locales"
 )
@@ -31,19 +30,19 @@ func TestMain(m *testing.M) {
 
 var testLocale = "zh-Hans"
 
-// testPanel is the panel over a store of one external display, connected
-// over the LAN, without touching the system.
+// testPanel is the panel over a store of one external display, reached over
+// DDC/CI, without touching the system.
 func testPanel(t *testing.T) (*panel, *[2]float64) {
 	t.Helper()
 	var gamma [2]float64
 	prefs := defaultMonitorPrefs()
 	st := &displayState{
-		id:      "test",
-		monitor: display.Monitor{Name: "Mi Monitor", Connection: "HDMI", Identity: "0001:0002:00000003"},
-		prefs:   &prefs,
-		link:    mitv.New("192.0.2.1"),
-		inputs:  []mitv.Source{{ID: 23, Name: "HDMI1"}, {ID: 24, Name: "HDMI2"}, {ID: 29, Name: "DP"}, {ID: 30, Name: "USB-C"}},
-		volume:  80, hasVolume: true, deviceVolume: 80, lastBuiltin: -1,
+		id:       "test",
+		monitor:  display.Monitor{Name: "Mi Monitor", Connection: "HDMI", Identity: "0001:0002:00000003"},
+		prefs:    &prefs,
+		ddcKnown: true, ddcSupported: true,
+		ddcInputs: []display.Source{{ID: 23, Name: "HDMI1"}, {ID: 24, Name: "HDMI2"}, {ID: 29, Name: "DP"}, {ID: 30, Name: "USB-C"}},
+		volume:    80, hasVolume: true, lastBuiltin: -1,
 	}
 	for _, rate := range []int{160, 144, 120, 60} {
 		for _, w := range []int{3360, 3200, 2560, 1920, 1600, 1280} {
@@ -88,7 +87,7 @@ func newTester(p *panel) *ui.Tester {
 func TestOverview(t *testing.T) {
 	p, _ := testPanel(t)
 	tt := newTester(p)
-	for _, want := range []string{"Mi Monitor", "外接显示器 · HDMI · 4K · 160Hz", "1920 × 1080", "HDMI1", "DP", "USB-C", "显示器音量", "已通过局域网连接 · 澎湃 OS 遥控"} {
+	for _, want := range []string{"Mi Monitor", "外接显示器 · HDMI · 4K · 160Hz", "1920 × 1080", "HDMI1", "DP", "USB-C", "显示器音量", "已通过 DDC/CI 连接"} {
 		if !tt.HasText(want) {
 			t.Errorf("missing %q in %q", want, tt.Texts())
 		}
@@ -135,7 +134,8 @@ func TestTabs(t *testing.T) {
 func TestNoChannelShowsNoUnsupportedText(t *testing.T) {
 	p, _ := testPanel(t)
 	st := p.s.targetState()
-	st.link, st.inputs, st.hasVolume = nil, nil, false
+	st.ddcKnown, st.ddcSupported, st.hasVolume = false, false, false
+	st.ddcInputs, st.controls = nil, nil
 	tt := newTester(p)
 	for _, tab := range []string{"概览", "画面"} {
 		if err := tt.Click(tab); err != nil {
@@ -149,7 +149,7 @@ func TestNoChannelShowsNoUnsupportedText(t *testing.T) {
 				}
 			}
 		}
-		if tt.HasText("输入源") || tt.HasText("显示器音量") || tt.HasText("已通过局域网连接 · 澎湃 OS 遥控") {
+		if tt.HasText("输入源") || tt.HasText("显示器音量") || tt.HasText("已通过 DDC/CI 连接") {
 			t.Errorf("tab %s shows controls of a missing channel: %q", tab, tt.Texts())
 		}
 	}
@@ -168,9 +168,8 @@ func TestDDCOnly(t *testing.T) {
 	p, _ := testPanel(t)
 	s := p.s
 	st := s.targetState()
-	st.link, st.inputs = nil, nil
 	st.hasBrightness, st.brightness = true, 70
-	st.ddcInputs = []mitv.Source{{ID: 0x0F, Name: display.InputName(0x0F)}, {ID: 0x11, Name: display.InputName(0x11)}}
+	st.ddcInputs = []display.Source{{ID: 0x0F, Name: display.InputName(0x0F)}, {ID: 0x11, Name: display.InputName(0x11)}}
 	st.controls = []control{{code: display.VCPContrast, label: locales.ControlContrast, value: 50, max: 100}}
 	tt := newTester(p)
 	for _, want := range []string{"输入源", "DDC/CI", "DP", "HDMI 1", "组合 · 硬件背光 + 软件调光", "85"} {
@@ -251,9 +250,8 @@ func TestRedmi27NU(t *testing.T) {
 	p, _ := testPanel(t)
 	s := p.s
 	st := s.targetState()
-	st.link, st.inputs = nil, nil
 	st.monitor = display.Monitor{Name: "Redmi 27 NU", Connection: "DP"}
-	st.ddcInputs = []mitv.Source{{ID: 0x11, Name: "HDMI 1"}, {ID: 0x12, Name: "HDMI 2"}, {ID: 0x0F, Name: "DP"}, {ID: 0x10, Name: "USB-C"}}
+	st.ddcInputs = []display.Source{{ID: 0x11, Name: "HDMI 1"}, {ID: 0x12, Name: "HDMI 2"}, {ID: 0x0F, Name: "DP"}, {ID: 0x10, Name: "USB-C"}}
 	st.ddc = nil
 	st.input = 0x10
 	s.applyInputFor(st, ddcReading{values: map[byte][2]int{display.VCPInput: {8, 14}}})
@@ -532,7 +530,6 @@ func TestMediaKey(t *testing.T) {
 	p, _ := testPanel(t)
 	s := p.s
 	st := s.targetState()
-	st.link = nil // DDC/CI
 	st.hasBrightness, st.brightness = true, 50
 
 	step, pass := s.mediaKey(mediakeys.BrightnessUp)
@@ -574,7 +571,6 @@ func TestHUD(t *testing.T) {
 	p, _ := testPanel(t)
 	s := p.s
 	st := s.targetState()
-	st.link = nil // DDC/CI
 	var shown []hudKind
 	s.onAdjust = func(k hudKind) { shown = append(shown, k) }
 
@@ -605,7 +601,6 @@ func TestStepVolume(t *testing.T) {
 	p, _ := testPanel(t)
 	s := p.s
 	st := s.targetState()
-	st.link = nil // DDC/CI, without the LAN remote's key presses
 	s.stepVolume(5)
 	if st.volume != 85 {
 		t.Errorf("volume %v after +5 from 80", st.volume)
@@ -622,7 +617,6 @@ func TestMute(t *testing.T) {
 	p, _ := testPanel(t)
 	s := p.s
 	st := s.targetState()
-	st.link = nil // DDC/CI, without the LAN remote's key presses
 	tt := newTester(p)
 	if err := tt.Click("静音"); err != nil {
 		t.Fatal(err)
@@ -699,13 +693,13 @@ func TestInputShortcut(t *testing.T) {
 	if bound.run == nil {
 		t.Fatal("HDMI2's shortcut is not bound")
 	}
-	st.link = nil // DDC/CI lists other inputs: the shortcut does nothing
+	st.ddcInputs = nil // the display lists no inputs: the shortcut does nothing
 	st.input = 0
 	bound.run(s)
 	if st.input != 0 {
 		t.Errorf("input %d after the shortcut of an input the display doesn't list", st.input)
 	}
-	st.ddcInputs = []mitv.Source{{ID: 24, Name: "HDMI2"}}
+	st.ddcInputs = []display.Source{{ID: 24, Name: "HDMI2"}}
 	bound.run(s)
 	if st.input != 24 {
 		t.Errorf("input %d after HDMI2's shortcut", st.input)

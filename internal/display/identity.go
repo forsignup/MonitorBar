@@ -81,6 +81,20 @@ func baseOf(identity string) string {
 	return identity
 }
 
+// panelOf returns the vendor and model part of an identity base, without
+// the serial.
+func panelOf(base string) string {
+	if i := strings.LastIndexByte(base, ':'); i >= 0 {
+		return base[:i]
+	}
+	return base
+}
+
+// serialKnown reports whether an identity base carries a serial: the EDID
+// read falls back to the adapter's own numbers when it fails, and reports
+// none, as 00000000.
+func serialKnown(base string) bool { return !strings.HasSuffix(base, ":00000000") }
+
 // identities gives every online monitor its identity. A panel whose EDID
 // another online panel shares gets its position appended, so the two keep
 // separate settings: an EDID-only key would make them one monitor.
@@ -101,9 +115,11 @@ func identities(ids []Identity) []string {
 }
 
 // MatchIdentity finds the saved identity an online monitor is: the exact
-// one, else the only saved one of the same panel. Ambiguity (two panels of
-// the same EDID, neither matched by position) is no match: the monitor
-// starts with defaults instead of taking another one's settings.
+// one, else the only saved one of the same panel, else — when either side's
+// serial reads 0, because the EDID read fell back — the only saved one of
+// the same vendor and model. Ambiguity (two panels that could match, none
+// settled by position or serial) is no match: the monitor starts with
+// defaults instead of taking another one's settings.
 func MatchIdentity(online string, saved []string) string {
 	base := baseOf(online)
 	found, matches := "", 0
@@ -112,6 +128,20 @@ func MatchIdentity(online string, saved []string) string {
 			return id
 		}
 		if baseOf(id) == base {
+			found, matches = id, matches+1
+		}
+	}
+	if matches == 1 {
+		return found
+	}
+	// The serial appears and disappears with the EDID read: the same panel
+	// kept its settings under either form of its serial. Two identities of
+	// the same vendor and model where one has a serial and the other does
+	// not are that pair; two different serials are two panels.
+	found, matches = "", 0
+	for _, id := range saved {
+		b := baseOf(id)
+		if panelOf(b) == panelOf(base) && serialKnown(base) != serialKnown(b) {
 			found, matches = id, matches+1
 		}
 	}

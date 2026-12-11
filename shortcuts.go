@@ -11,7 +11,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/binaryify/MonitorBar/internal/mitv"
+	"github.com/binaryify/MonitorBar/internal/display"
 	"github.com/binaryify/MonitorBar/locales"
 )
 
@@ -48,7 +48,7 @@ var shortcuts = []shortcut{
 
 // inputShortcut switches to an input, with no keys by default. It is kept
 // by the input's id, so its keys stay while the display is away.
-func inputShortcut(src mitv.Source) shortcut {
+func inputShortcut(src display.Source) shortcut {
 	return shortcut{id: inputShortcutPrefix + strconv.Itoa(src.ID), title: func() string { return locales.ShortcutInput(src.Name) },
 		run: func(s *store) { s.switchInput(src.ID) }}
 }
@@ -83,7 +83,7 @@ func (s *store) boundShortcuts() []shortcut {
 	for _, id := range slices.Sorted(maps.Keys(s.prefs.Shortcuts)) {
 		n, err := strconv.Atoi(strings.TrimPrefix(id, inputShortcutPrefix))
 		if strings.HasPrefix(id, inputShortcutPrefix) && err == nil {
-			list = append(list, inputShortcut(mitv.Source{ID: n}))
+			list = append(list, inputShortcut(display.Source{ID: n}))
 		}
 	}
 	return list
