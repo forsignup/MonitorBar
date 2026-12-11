@@ -38,16 +38,11 @@
     }
   },
   "updateInstall": "Update and Restart",
-  "footerLanAndDdc": "Connected · LAN + DDC/CI",
-  "footerLan": "Connected over LAN · HyperOS remote",
   "footerDdc": "Connected over DDC/CI",
   "detectingShort": "Detecting",
   "footerDetecting": "Detecting the display…",
   "footerSoftware": "Software dimming only · no hardware control",
-  "pairing": "Pair the LAN Remote",
-  "pairingNote": "Choose this display's device on the network",
   "inputs": "Input",
-  "inputsOverLan": "LAN",
   "brightness": "Brightness",
   "brightnessCombined": "Combined · backlight + software dimming",
   "brightnessMinimumSoftware": "Lowest backlight · software dimming",
@@ -186,8 +181,6 @@
       }
     }
   },
-  "competitive": "320Hz Competitive Mode",
-  "competitiveSwitching": "Switching…",
   "refreshRate": "Refresh Rate",
   "modesHiDPI": "HiDPI (sharp)",
   "modesStandard": "Standard",
@@ -260,15 +253,6 @@
   "today": "Today",
   "noticeGammaLimited": "Windows limits software dimming: it's at the darkest Windows allows.",
   "noticeGammaFailed": "Dimming failed: the system refused the setting.",
-  "noticeInputFailed": "Couldn't switch to {input}: the display didn't respond",
-  "@noticeInputFailed": {
-    "placeholders": {
-      "input": {
-        "type": "String"
-      }
-    }
-  },
-  "noticeVolumeFailed": "Couldn't set the volume: the display didn't respond",
   "noticeUpdateCheckFailed": "Couldn't check for updates: no network, or GitHub can't be reached",
   "noticeUpToDate": "MonitorBar {version} is the latest version",
   "@noticeUpToDate": {
@@ -288,15 +272,6 @@
       },
       "rate": {
         "type": "int"
-      }
-    }
-  },
-  "noticeSwitchFailed": "Couldn't switch: the display didn't respond",
-  "noticeSwitching": "The display is switching to {mode}; the screen goes dark for a few seconds",
-  "@noticeSwitching": {
-    "placeholders": {
-      "mode": {
-        "type": "String"
       }
     }
   },

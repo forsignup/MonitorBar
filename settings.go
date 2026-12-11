@@ -34,7 +34,6 @@ type settings struct {
 	// readable for an older build after a rollback.
 	SoftBrightness float64 `json:"softBrightness"` // gamma %, 20...100
 	Warmth         float64 `json:"warmth"`         // 0...100
-	NetworkHost    string  `json:"networkHost"`    // the display found last time
 	AutoSwitch     bool    `json:"autoSwitch"`
 	DayScene       string  `json:"dayScene"`
 	NightScene     string  `json:"nightScene"`
@@ -46,12 +45,11 @@ type settings struct {
 	path string
 }
 
-// monitorPrefs are one monitor's choices: its picture, its LAN remote and
-// its automatic switching.
+// monitorPrefs are one monitor's choices: its picture and its
+// automatic switching.
 type monitorPrefs struct {
 	SoftBrightness float64 `json:"softBrightness"` // gamma %, 20...100
 	Warmth         float64 `json:"warmth"`         // 0...100
-	NetworkHost    string  `json:"networkHost,omitempty"`
 
 	FollowBuiltin bool    `json:"followBuiltin"`
 	FollowMin     float64 `json:"followMin"`
@@ -73,7 +71,6 @@ func defaultMonitorPrefs() monitorPrefs {
 func (s *settings) legacyPrefs() monitorPrefs {
 	p := defaultMonitorPrefs()
 	p.SoftBrightness, p.Warmth = s.SoftBrightness, s.Warmth
-	p.NetworkHost = s.NetworkHost
 	p.FollowBuiltin, p.FollowMin, p.FollowMax = s.FollowBuiltin, s.FollowMin, s.FollowMax
 	p.AutoSwitch, p.DayScene, p.NightScene, p.AutoPeriod = s.AutoSwitch, s.DayScene, s.NightScene, s.AutoPeriod
 	return p

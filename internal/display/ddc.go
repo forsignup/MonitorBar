@@ -130,6 +130,13 @@ var inputOverrides = map[string]map[int]string{
 	"Redmi 27 NU": {0x10: "USB-C"}, // its USB-C reports as MCCS's second DP (issue #2)
 }
 
+// Source is one input of a display, such as HDMI1 (0x11) or DP (0x0F), as
+// the capability string or the user's choice names it.
+type Source struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+}
+
 // InputNameFor names an input of a monitor model, with its overrides.
 func InputNameFor(model string, code int) string {
 	for name, overrides := range inputOverrides {

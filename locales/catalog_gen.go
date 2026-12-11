@@ -275,26 +275,6 @@ func (msgs Messages) UpdateInstall() string {
 	return Catalog.Format(msgs.locale, "updateInstall", nil)
 }
 
-// FooterLanAndDdc says "Connected · LAN + DDC/CI"
-// in the language the app shows.
-func FooterLanAndDdc() string { return In(i18n.Locale()).FooterLanAndDdc() }
-
-// FooterLanAndDdc says "Connected · LAN + DDC/CI"
-// in the language of msgs.
-func (msgs Messages) FooterLanAndDdc() string {
-	return Catalog.Format(msgs.locale, "footerLanAndDdc", nil)
-}
-
-// FooterLan says "Connected over LAN · HyperOS remote"
-// in the language the app shows.
-func FooterLan() string { return In(i18n.Locale()).FooterLan() }
-
-// FooterLan says "Connected over LAN · HyperOS remote"
-// in the language of msgs.
-func (msgs Messages) FooterLan() string {
-	return Catalog.Format(msgs.locale, "footerLan", nil)
-}
-
 // FooterDdc says "Connected over DDC/CI"
 // in the language the app shows.
 func FooterDdc() string { return In(i18n.Locale()).FooterDdc() }
@@ -335,26 +315,6 @@ func (msgs Messages) FooterSoftware() string {
 	return Catalog.Format(msgs.locale, "footerSoftware", nil)
 }
 
-// Pairing says "Pair the LAN Remote"
-// in the language the app shows.
-func Pairing() string { return In(i18n.Locale()).Pairing() }
-
-// Pairing says "Pair the LAN Remote"
-// in the language of msgs.
-func (msgs Messages) Pairing() string {
-	return Catalog.Format(msgs.locale, "pairing", nil)
-}
-
-// PairingNote says "Choose this display's device on the network"
-// in the language the app shows.
-func PairingNote() string { return In(i18n.Locale()).PairingNote() }
-
-// PairingNote says "Choose this display's device on the network"
-// in the language of msgs.
-func (msgs Messages) PairingNote() string {
-	return Catalog.Format(msgs.locale, "pairingNote", nil)
-}
-
 // Inputs says "Input"
 // in the language the app shows.
 func Inputs() string { return In(i18n.Locale()).Inputs() }
@@ -363,16 +323,6 @@ func Inputs() string { return In(i18n.Locale()).Inputs() }
 // in the language of msgs.
 func (msgs Messages) Inputs() string {
 	return Catalog.Format(msgs.locale, "inputs", nil)
-}
-
-// InputsOverLan says "LAN"
-// in the language the app shows.
-func InputsOverLan() string { return In(i18n.Locale()).InputsOverLan() }
-
-// InputsOverLan says "LAN"
-// in the language of msgs.
-func (msgs Messages) InputsOverLan() string {
-	return Catalog.Format(msgs.locale, "inputsOverLan", nil)
 }
 
 // Brightness says "Brightness"
@@ -983,26 +933,6 @@ func (msgs Messages) AutoNowNight(time_ time.Time, scene string) string {
 	return Catalog.Format(msgs.locale, "autoNowNight", map[string]any{"time": time_, "scene": scene})
 }
 
-// Competitive says "320Hz Competitive Mode"
-// in the language the app shows.
-func Competitive() string { return In(i18n.Locale()).Competitive() }
-
-// Competitive says "320Hz Competitive Mode"
-// in the language of msgs.
-func (msgs Messages) Competitive() string {
-	return Catalog.Format(msgs.locale, "competitive", nil)
-}
-
-// CompetitiveSwitching says "Switching…"
-// in the language the app shows.
-func CompetitiveSwitching() string { return In(i18n.Locale()).CompetitiveSwitching() }
-
-// CompetitiveSwitching says "Switching…"
-// in the language of msgs.
-func (msgs Messages) CompetitiveSwitching() string {
-	return Catalog.Format(msgs.locale, "competitiveSwitching", nil)
-}
-
 // RefreshRate says "Refresh Rate"
 // in the language the app shows.
 func RefreshRate() string { return In(i18n.Locale()).RefreshRate() }
@@ -1187,26 +1117,6 @@ func (msgs Messages) NoticeGammaFailed() string {
 	return Catalog.Format(msgs.locale, "noticeGammaFailed", nil)
 }
 
-// NoticeInputFailed says "Couldn't switch to {input}: the display didn't respond"
-// in the language the app shows.
-func NoticeInputFailed(input string) string { return In(i18n.Locale()).NoticeInputFailed(input) }
-
-// NoticeInputFailed says "Couldn't switch to {input}: the display didn't respond"
-// in the language of msgs.
-func (msgs Messages) NoticeInputFailed(input string) string {
-	return Catalog.Format(msgs.locale, "noticeInputFailed", map[string]any{"input": input})
-}
-
-// NoticeVolumeFailed says "Couldn't set the volume: the display didn't respond"
-// in the language the app shows.
-func NoticeVolumeFailed() string { return In(i18n.Locale()).NoticeVolumeFailed() }
-
-// NoticeVolumeFailed says "Couldn't set the volume: the display didn't respond"
-// in the language of msgs.
-func (msgs Messages) NoticeVolumeFailed() string {
-	return Catalog.Format(msgs.locale, "noticeVolumeFailed", nil)
-}
-
 // NoticeUpdateCheckFailed says "Couldn't check for updates: no network, or GitHub can't be reached"
 // in the language the app shows.
 func NoticeUpdateCheckFailed() string { return In(i18n.Locale()).NoticeUpdateCheckFailed() }
@@ -1257,26 +1167,6 @@ func NoticeModeSwitched(mode string, rate int) string {
 // in the language of msgs.
 func (msgs Messages) NoticeModeSwitched(mode string, rate int) string {
 	return Catalog.Format(msgs.locale, "noticeModeSwitched", map[string]any{"mode": mode, "rate": rate})
-}
-
-// NoticeSwitchFailed says "Couldn't switch: the display didn't respond"
-// in the language the app shows.
-func NoticeSwitchFailed() string { return In(i18n.Locale()).NoticeSwitchFailed() }
-
-// NoticeSwitchFailed says "Couldn't switch: the display didn't respond"
-// in the language of msgs.
-func (msgs Messages) NoticeSwitchFailed() string {
-	return Catalog.Format(msgs.locale, "noticeSwitchFailed", nil)
-}
-
-// NoticeSwitching says "The display is switching to {mode}; the screen goes dark for a few seconds"
-// in the language the app shows.
-func NoticeSwitching(mode string) string { return In(i18n.Locale()).NoticeSwitching(mode) }
-
-// NoticeSwitching says "The display is switching to {mode}; the screen goes dark for a few seconds"
-// in the language of msgs.
-func (msgs Messages) NoticeSwitching(mode string) string {
-	return Catalog.Format(msgs.locale, "noticeSwitching", map[string]any{"mode": mode})
 }
 
 // NoticeLoginFailed says "Couldn't set the login item: {error}"

@@ -295,13 +295,9 @@ func (p *panel) footer(c *ui.Context) {
 	st := s.targetState()
 	text := ""
 	switch {
-	case st.link != nil && st.ddc != nil:
-		text = locales.FooterLanAndDdc()
-	case st.link != nil:
-		text = locales.FooterLan()
 	case st.ddc != nil:
 		text = locales.FooterDdc()
-	case st.detecting || st.probingDDC:
+	case st.probingDDC:
 		text = locales.FooterDetecting()
 	case s.displayCount() > 1:
 		text = locales.FooterSoftware()
@@ -311,13 +307,13 @@ func (p *panel) footer(c *ui.Context) {
 		return
 	}
 	dot := ui.RGB(52, 199, 89)
-	if st.link == nil && st.ddc == nil {
+	if st.ddc == nil {
 		dot = ui.RGB(255, 204, 0)
 	}
 	ui.Row(c).Gap(6).Padding(12, 0).Children(func() {
 		ui.Box(c).Size(6, 6).Radius(3).Background(dot)
 		ui.Text(c, text).FontSize(10).TextColor(muted).Grow(1)
-		if st.detecting || st.probingDDC {
+		if st.probingDDC {
 			ui.Spinner(c).Size(12, 12)
 		}
 	})

@@ -9,15 +9,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
 
 	"github.com/binaryify/MonitorBar/internal/display"
 	"github.com/binaryify/MonitorBar/internal/keystate"
-	"github.com/binaryify/MonitorBar/internal/mitv"
 	"github.com/binaryify/MonitorBar/internal/schedule"
 	"github.com/binaryify/MonitorBar/internal/usage"
 	"github.com/binaryify/MonitorBar/locales"
@@ -56,35 +53,26 @@ type displayState struct {
 	monitor display.Monitor
 	prefs   *monitorPrefs
 
-	modes       []display.Mode
-	current     display.Mode
-	hasCurrent  bool
-	switchingTo string // the mode the LAN remote is switching the monitor to
+	modes      []display.Mode
+	current    display.Mode
+	hasCurrent bool
 
-	link      *mitv.Link // the monitor's LAN remote, nil until found
-	detecting bool       // a scan is queued or running, for the switcher
-	lanFailed bool       // the last scan did not reach the paired device
-	inputs    []mitv.Source
 	input     int // the input chosen in the app, 0 before any
 	volume    float64
 	hasVolume bool
 	unmuted   float64 // the volume to go back to from mute, 0 when not muted
 
 	// DDC/CI, when the monitor answers it: hardware brightness, inputs and
-	// volume (when the LAN remote has none), and picture controls.
+	// volume, and picture controls.
 	ddc           *display.DDC
 	probingDDC    bool
 	hardwareError error // why DDC/CI is unavailable, nil before the probe
 	brightness    float64
 	hasBrightness bool
-	ddcInputs     []mitv.Source
+	ddcInputs     []display.Source
 	ddcVolume     bool
 	controls      []control
 	maxima        map[byte]int // the range of each VCP code
-
-	volumeTarget atomic.Int64
-	deviceVolume int // the monitor's volume as last known
-	chasing      bool
 
 	// Following the built-in display: its brightness last seen (-1 before
 	// any), and the backlight being eased toward.
@@ -95,8 +83,8 @@ type displayState struct {
 	// The probes in flight, which the UI flags don't tell apart from those
 	// merely queued, and a generation that changes when the display is
 	// replugged so a stale probe's result is dropped.
-	ddcStarted, lanStarted bool
-	gen                    int
+	ddcStarted bool
+	gen        int
 }
 
 // store holds what the panel shows and the actions that change it. Its
@@ -152,13 +140,6 @@ type store struct {
 	allDisplays       func() []display.Monitor
 	targetDisplay     func() display.Monitor
 	builtinBrightness func() (float64, bool)
-
-	// The LAN scan's cache and last results: one scan at a time, shared by
-	// every display's probe. devices is for the panel, on the main thread.
-	scanMu    sync.Mutex
-	scanAt    time.Time
-	scanFound []mitv.Device
-	devices   []mitv.Device
 }
 
 // control is a picture setting the monitor offers over DDC/CI.
@@ -317,7 +298,7 @@ func (s *store) switcherLabel(id string) string {
 			label += fmt.Sprintf(" · %d", slices.Index(s.order, id)+1)
 		}
 	}
-	if st.detecting || st.probingDDC {
+	if st.probingDDC {
 		label += " · " + locales.DetectingShort()
 	}
 	return label
@@ -509,208 +490,20 @@ func deviceNameKey(name string) string {
 	return strings.ReplaceAll(out, "显示器", "")
 }
 
-// MARK: Network (HyperOS)
+// MARK: Inputs and volume
 
-// sources are the inputs to switch between: the LAN remote's, else DDC/CI's.
-func (s *store) sources() []mitv.Source { return sourcesFor(s.targetState()) }
+// sources are the inputs to switch between, over DDC/CI.
+func (s *store) sources() []display.Source { return sourcesFor(s.targetState()) }
 
-func sourcesFor(st *displayState) []mitv.Source {
-	if st.link != nil {
-		return st.inputs
-	}
-	return st.ddcInputs
-}
+func sourcesFor(st *displayState) []display.Source { return st.ddcInputs }
 
-// inputChannel names how inputs are switched, for the inputs card.
-func (s *store) inputChannel() string { return inputChannelFor(s.targetState()) }
+func (s *store) selectInput(src display.Source) { s.selectInputFor(s.targetState(), src) }
 
-func inputChannelFor(st *displayState) string {
-	if st.link != nil {
-		return locales.InputsOverLan()
-	}
-	return "DDC/CI"
-}
-
-// connect finds the target's display on the LAN: the host found last time
-// first, then a scan.
-func (s *store) connect() { s.startLAN(s.targetState()) }
-
-// startLAN looks for the monitor's LAN remote in the background.
-func (s *store) startLAN(st *displayState) {
-	if st.lanStarted || st.monitor.Builtin {
-		if st.monitor.Builtin {
-			st.detecting = false
-		}
-		return
-	}
-	st.lanStarted, st.detecting = true, true
-	m, cached, gen := st.monitor, st.prefs.NetworkHost, st.gen
-	taken := s.takenHosts(st.id)
-	go func() {
-		link, sources, volume, volumeErr, devices := s.connectDevice(m, cached, taken)
-		s.post(func() {
-			if devices != nil {
-				s.devices = devices
-			}
-			if s.displays[st.id] != st || st.gen != gen {
-				if link != nil {
-					go link.Close()
-				}
-				return
-			}
-			st.lanStarted, st.detecting = false, false
-			s.applyLink(st, link, sources, volume, volumeErr)
-		})
-	}()
-}
-
-// connectDevice validates the cached host, else scans and pairs the monitor.
-func (s *store) connectDevice(m display.Monitor, cached string, taken map[string]bool) (link *mitv.Link, sources []mitv.Source, volume int, volumeErr error, devices []mitv.Device) {
-	if cached != "" {
-		l := mitv.New(cached)
-		// The address may now belong to another device, or to none: a
-		// cached pairing is not trusted without a monitor answering.
-		if d, ok := l.Probe(); ok && len(d.Sources) > 0 {
-			v, verr := l.Volume()
-			return l, d.Sources, v, verr, nil
-		}
-	}
-	found, err := s.lanScan()
-	if err != nil {
-		return nil, nil, 0, nil, nil
-	}
-	if d := mitv.Match(m.Name, found, taken); d != nil {
-		l := mitv.New(d.Host)
-		v, verr := l.Volume()
-		return l, d.Sources, v, verr, found
-	}
-	return nil, nil, 0, nil, found
-}
-
-// applyLink takes the LAN probe's result on the main thread.
-func (s *store) applyLink(st *displayState, link *mitv.Link, sources []mitv.Source, volume int, volumeErr error) {
-	if link != nil {
-		// Two probes can run at once; one device belongs to one display.
-		for id, other := range s.displays {
-			if id == st.id || other.prefs == nil {
-				continue
-			}
-			if other.prefs.NetworkHost == link.Host {
-				go link.Close()
-				link = nil
-				break
-			}
-		}
-	}
-	st.link, st.lanFailed = link, link == nil
-	if link == nil {
-		st.inputs = nil
-		st.hasVolume = st.ddcVolume // DDC/CI may still have volume
-		return
-	}
-	st.prefs.NetworkHost, s.dirty = link.Host, true
-	if st.prefs == s.builtinPrefs {
-		s.syncLegacy()
-	}
-	slices.SortFunc(sources, func(a, b mitv.Source) int { return a.ID - b.ID })
-	st.inputs = sources
-	st.hasVolume = st.ddcVolume // until the remote answers, DDC/CI is the fallback
-	if volumeErr == nil {
-		st.deviceVolume, st.volume, st.hasVolume = volume, float64(volume), true
-	}
-}
-
-// lanScan scans once for every display probing at the same time.
-func (s *store) lanScan() ([]mitv.Device, error) {
-	s.scanMu.Lock()
-	defer s.scanMu.Unlock()
-	if len(s.scanFound) > 0 && time.Since(s.scanAt) < 5*time.Second {
-		return s.scanFound, nil
-	}
-	found, err := mitv.DiscoverAll()
-	if err != nil {
-		return nil, err
-	}
-	s.scanFound, s.scanAt = found, time.Now()
-	return found, nil
-}
-
-// takenHosts are the addresses already paired with another display.
-func (s *store) takenHosts(except string) map[string]bool {
-	taken := map[string]bool{}
-	for id, st := range s.displays {
-		if id == except || st.prefs == nil {
-			continue
-		}
-		if st.prefs.NetworkHost != "" {
-			taken[st.prefs.NetworkHost] = true
-		}
-	}
-	return taken
-}
-
-// freeDevices lists the LAN remotes no other display uses.
-func (s *store) freeDevices() []mitv.Device {
-	taken := s.takenHosts(s.targetID)
-	var out []mitv.Device
-	for _, d := range s.devices {
-		if !taken[d.Host] {
-			out = append(out, d)
-		}
-	}
-	return out
-}
-
-// unpaired reports the target has no LAN remote chosen yet: a pairing card
-// may help when the network has devices.
-func (s *store) unpaired() bool {
-	st := s.targetState()
-	if st.link != nil || st.monitor.Builtin {
-		return false
-	}
-	// A paired address that no longer answers is worth replacing, when the
-	// network shows another device; a monitor simply unplugged has nothing
-	// to offer and keeps its pairing.
-	return st.prefs.NetworkHost == "" || st.lanFailed
-}
-
-// pair binds the target to a device chosen by the user. A device the last
-// scan saw is taken as it is: the panel updates at once, and the volume is
-// read when it opens.
-func (s *store) pair(host string) {
-	st := s.targetState()
-	for _, d := range s.devices {
-		if d.Host == host {
-			st.lanStarted, st.detecting = false, false
-			s.applyLink(st, mitv.New(host), d.Sources, 0, errVolumeUnread)
-			return
-		}
-	}
-	st.prefs.NetworkHost, s.dirty = host, true
-	st.link, st.inputs, st.hasVolume = nil, nil, false
-	st.lanStarted = false
-	s.startLAN(st)
-}
-
-// errVolumeUnread says a pairing happened before the volume was read.
-var errVolumeUnread = errors.New("store: the volume was not read yet")
-
-func (s *store) selectInput(src mitv.Source) { s.selectInputFor(s.targetState(), src) }
-
-func (s *store) selectInputFor(st *displayState, src mitv.Source) {
+func (s *store) selectInputFor(st *displayState, src display.Source) {
 	st.input = src.ID
-	link := st.link
-	if link == nil {
-		if st.ddc != nil {
-			st.ddc.Set(display.VCPInput, src.ID)
-		}
-		return
+	if st.ddc != nil {
+		st.ddc.Set(display.VCPInput, src.ID)
 	}
-	go func() {
-		if err := link.Select(src.ID); err != nil {
-			s.post(func() { s.notice = locales.NoticeInputFailed(src.Name) })
-		}
-	}()
 }
 
 // stepVolume moves the volume by delta points, when it can be set.
@@ -722,8 +515,8 @@ func (s *store) stepVolumeFor(st *displayState, delta float64) {
 	}
 }
 
-// toggleMute takes the volume to 0, or back to what it was: neither the LAN
-// remote nor every DDC/CI display has a mute.
+// toggleMute takes the volume to 0, or back to what it was: not every DDC/CI
+// display has a mute.
 func (s *store) toggleMute() { s.toggleMuteFor(s.targetState()) }
 
 func (s *store) toggleMuteFor(st *displayState) {
@@ -747,71 +540,7 @@ func (s *store) setVolumeFor(st *displayState, percent float64) {
 		st.unmuted = 0
 	}
 	st.volume = percent
-	if st.link == nil {
-		s.setDDCFor(st, display.VCPVolume, percent)
-		return
-	}
-	st.volumeTarget.Store(int64(math.Round(percent)))
-	s.chaseVolume(st)
-}
-
-// chaseVolume steps toward the latest target: the API only has ±1 keys.
-func (s *store) chaseVolume(st *displayState) {
-	if st.link == nil || st.chasing {
-		return
-	}
-	st.chasing = true
-	link, actual := st.link, st.deviceVolume
-	go func() {
-		failed := false
-		for target := int(st.volumeTarget.Load()); target != actual; target = int(st.volumeTarget.Load()) {
-			key, step := "volumeup", 1
-			if target < actual {
-				key, step = "volumedown", -1
-			}
-			if link.Press(key) != nil {
-				failed = true
-				break
-			}
-			actual += step
-		}
-		s.post(func() {
-			st.chasing = false
-			st.deviceVolume = actual
-			switch {
-			case failed:
-				s.notice = locales.NoticeVolumeFailed()
-			case int(st.volumeTarget.Load()) != actual:
-				s.chaseVolume(st) // the slider moved while the last step was sent
-			default:
-				s.readVolumeFor(st)
-			}
-		})
-	}()
-}
-
-func (s *store) readVolume() { s.readVolumeFor(s.targetState()) }
-
-func (s *store) readVolumeFor(st *displayState) {
-	link := st.link
-	if link == nil {
-		return
-	}
-	go func() {
-		v, err := link.Volume()
-		if err != nil {
-			return
-		}
-		s.post(func() {
-			if s.displays[st.id] != st {
-				return
-			}
-			st.deviceVolume, st.hasVolume = v, true
-			if !st.chasing {
-				st.volume = float64(v)
-			}
-		})
-	}()
+	s.setDDCFor(st, display.VCPVolume, percent)
 }
 
 // MARK: DDC/CI
@@ -861,10 +590,7 @@ type probeJob struct {
 	st      *displayState
 	gen     int
 	monitor display.Monitor
-	cached  string
-	taken   map[string]bool
 	ddc     bool
-	lan     bool
 }
 
 // probeStateSync looks for a non-target's channels on its own goroutine, one
@@ -890,28 +616,12 @@ func (s *store) probeStateSync(j probeJob) {
 			s.autoCheck()
 		})
 	}
-	if j.lan {
-		link, sources, volume, volumeErr, devices := s.connectDevice(j.monitor, j.cached, j.taken)
-		s.post(func() {
-			if devices != nil {
-				s.devices = devices
-			}
-			if s.displays[st.id] != st || st.gen != j.gen {
-				if link != nil {
-					go link.Close()
-				}
-				return
-			}
-			st.lanStarted, st.detecting = false, false
-			s.applyLink(st, link, sources, volume, volumeErr)
-		})
-	}
 }
 
 // ddcReading is what the monitor reported over DDC/CI.
 type ddcReading struct {
 	values    map[byte][2]int // value and maximum of each code that answered
-	inputs    []mitv.Source
+	inputs    []display.Source
 	refreshed bool // values only: inputs and controls were not read again
 }
 
@@ -925,7 +635,7 @@ func readDDC(d *display.DDC, model string, all bool) ddcReading {
 			codes = append(codes, c.code)
 		}
 		for _, id := range display.ParseCapabilities(d.Capabilities())[display.VCPInput] {
-			r.inputs = append(r.inputs, mitv.Source{ID: id, Name: display.InputNameFor(model, id)})
+			r.inputs = append(r.inputs, display.Source{ID: id, Name: display.InputNameFor(model, id)})
 		}
 	}
 	for _, code := range codes {
@@ -958,9 +668,7 @@ func (s *store) applyDDCFor(st *displayState, r ddcReading) {
 	}
 	if v, ok := percent(display.VCPVolume); ok {
 		st.ddcVolume = true
-		if st.link == nil && !st.chasing {
-			st.volume, st.hasVolume = v, true
-		}
+		st.volume, st.hasVolume = v, true
 	}
 	if r.refreshed {
 		s.applyInputFor(st, r)
@@ -988,7 +696,7 @@ func (s *store) applyInput(r ddcReading) { s.applyInputFor(s.targetState(), r) }
 
 func (s *store) applyInputFor(st *displayState, r ddcReading) {
 	v, ok := r.values[display.VCPInput]
-	if !ok || st.link != nil {
+	if !ok {
 		return
 	}
 	code := v[0] & 0xFF // some monitors put more in the high byte
@@ -1269,40 +977,6 @@ func (s *store) refreshState(st *displayState) {
 	st.current, st.hasCurrent = st.monitor.CurrentMode()
 }
 
-// competitive reports the monitor in its 1080p 320Hz mode: only then does
-// the system offer rates above the 160Hz of 4K.
-func (s *store) competitive() bool {
-	st := s.targetState()
-	return slices.ContainsFunc(st.modes, func(m display.Mode) bool { return m.RefreshRate > 160 })
-}
-
-// setCompetitive switches the monitor between 4K 160Hz and 1080p 320Hz
-// through the LAN remote. The system follows once the monitor offers its
-// new EDID, some seconds later.
-func (s *store) setCompetitive(on bool) {
-	st := s.targetState()
-	link := st.link
-	if link == nil || st.switchingTo != "" || on == s.competitive() {
-		return
-	}
-	st.switchingTo = "4K 160Hz"
-	if on {
-		st.switchingTo = "1080p 320Hz"
-	}
-	s.notice = ""
-	go func() {
-		err := link.SetCompetitive(on)
-		s.post(func() {
-			if err != nil {
-				s.notice = locales.NoticeSwitchFailed()
-			} else {
-				s.notice = locales.NoticeSwitching(st.switchingTo)
-			}
-			st.switchingTo = ""
-		})
-	}()
-}
-
 func (s *store) sleepDisplay() { _ = display.SleepNow() }
 
 // MARK: Lifecycle
@@ -1402,7 +1076,7 @@ func (s *store) refreshDisplays() {
 		}
 		st := s.displays[id]
 		if st == nil {
-			st = &displayState{id: id, probingDDC: !m.Builtin, detecting: !m.Builtin, lastBuiltin: -1}
+			st = &displayState{id: id, probingDDC: !m.Builtin, lastBuiltin: -1}
 		}
 		changed := !st.monitor.Same(m)
 		st.id, st.monitor = id, m
@@ -1413,8 +1087,8 @@ func (s *store) refreshDisplays() {
 		st.current, st.hasCurrent = m.CurrentMode()
 		if changed {
 			st.gen++
-			st.ddcStarted, st.lanStarted = false, false
-			st.probingDDC, st.detecting = !m.Builtin, !m.Builtin
+			st.ddcStarted = false
+			st.probingDDC = !m.Builtin
 		}
 		next[id], order = st, append(order, id)
 	}
@@ -1459,7 +1133,6 @@ func (s *store) syncLegacy() {
 	}
 	p := s.builtinPrefs
 	s.prefs.SoftBrightness, s.prefs.Warmth = p.SoftBrightness, p.Warmth
-	s.prefs.NetworkHost = p.NetworkHost
 	s.prefs.FollowBuiltin, s.prefs.FollowMin, s.prefs.FollowMax = p.FollowBuiltin, p.FollowMin, p.FollowMax
 	s.prefs.AutoSwitch, s.prefs.DayScene, s.prefs.NightScene, s.prefs.AutoPeriod =
 		p.AutoSwitch, p.DayScene, p.NightScene, p.AutoPeriod
@@ -1484,15 +1157,7 @@ func (s *store) displaysChanged() {
 
 func (s *store) panelOpened() {
 	s.usage = s.tracker.Recent(7)
-	st := s.targetState()
-	// Retry here too: the launch attempt may have raced the network
-	// permission prompt.
-	if st.link == nil && !st.monitor.Builtin {
-		s.startLAN(st)
-	} else {
-		s.readVolumeFor(st)
-	}
-	s.refreshDDCFor(st)
+	s.refreshDDCFor(s.targetState())
 }
 
 // detect looks for every control channel again: the target at once, the
@@ -1509,14 +1174,11 @@ func (s *store) detect() {
 		if st == nil || st.monitor.Builtin {
 			continue
 		}
-		j := probeJob{st: st, gen: st.gen, monitor: st.monitor, cached: st.prefs.NetworkHost, taken: s.takenHosts(st.id)}
+		j := probeJob{st: st, gen: st.gen, monitor: st.monitor}
 		if !st.ddcStarted {
 			st.ddcStarted, st.probingDDC, j.ddc = true, true, true
 		}
-		if !st.lanStarted {
-			st.lanStarted, st.detecting, j.lan = true, true, true
-		}
-		if j.ddc || j.lan {
+		if j.ddc {
 			jobs = append(jobs, j)
 		}
 	}
@@ -1529,7 +1191,6 @@ func (s *store) detect() {
 
 // detectState looks for one display's channels, without blocking the panel.
 func (s *store) detectState(st *displayState) {
-	s.startLAN(st)
 	s.startDDC(st)
 }
 

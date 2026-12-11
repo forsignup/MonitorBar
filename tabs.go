@@ -24,7 +24,7 @@ func (p *panel) overview(c *ui.Context) {
 	p.hero(c)
 	if sources := sourcesFor(st); len(sources) > 0 {
 		card(c, func() {
-			cardTitle(c, locales.Inputs(), "plug", inputChannelFor(st))
+			cardTitle(c, locales.Inputs(), "plug", "DDC/CI")
 			ui.Grid(c).Columns(4).Gap(6).Children(func() {
 				for _, src := range sources {
 					if chipText(c.Key(src.ID), src.Name, st.input == src.ID) {
@@ -34,7 +34,6 @@ func (p *panel) overview(c *ui.Context) {
 			})
 		})
 	}
-	p.pairing(c)
 	if st.hasBrightness {
 		combined := combinedBrightnessFor(st)
 		caption := locales.BrightnessCombined()
@@ -135,35 +134,6 @@ func (p *panel) scenes(c *ui.Context) {
 				})
 				if e.Clicked() {
 					s.apply(sc)
-				}
-			}
-		})
-	})
-}
-
-// pairing offers the LAN remotes no other display uses, when the target has
-// none: two HyperOS displays of the same name can't be told apart by their
-// names alone, so the user chooses.
-func (p *panel) pairing(c *ui.Context) {
-	s := p.s
-	if !s.unpaired() {
-		return
-	}
-	devices := s.freeDevices()
-	if len(devices) == 0 {
-		return
-	}
-	card(c, func() {
-		cardTitle(c, locales.Pairing(), "plug", "")
-		ui.Text(c, locales.PairingNote()).FontSize(10).TextColor(muted)
-		ui.Grid(c).Columns(2).Gap(6).Children(func() {
-			for _, d := range devices {
-				label := d.Host
-				if d.Name != "" {
-					label = d.Name + " · " + d.Host
-				}
-				if chipText(c.Key("pair-"+d.Host), label, false) {
-					s.pair(d.Host)
 				}
 			}
 		})
@@ -381,24 +351,6 @@ func (p *panel) modes(c *ui.Context) {
 	rate := 60
 	if st.hasCurrent {
 		rate = st.current.RefreshRate
-	}
-	if st.link != nil { // only the HyperOS remote can switch the monitor's own mode
-		card(c, func() {
-			trailing := ""
-			if st.switchingTo != "" {
-				trailing = locales.CompetitiveSwitching()
-			}
-			cardTitle(c, locales.Competitive(), "sparkles", trailing)
-			on := s.competitive()
-			ui.Grid(c).Columns(2).Gap(6).Children(func() {
-				if chipText(c.Key("4k"), "4K 160Hz", !on) {
-					s.setCompetitive(false)
-				}
-				if chipText(c.Key("320"), "1080p 320Hz", on) {
-					s.setCompetitive(true)
-				}
-			})
-		})
 	}
 	if rates := display.RefreshRates(st.modes, st.current); len(rates) > 1 {
 		card(c, func() {

@@ -10,8 +10,7 @@
   },
   "macos": {
     "infoPlist": {
-      "LSUIElement": true,
-      "NSLocalNetworkUsageDescription": "通过局域网切换显示器输入源、调节音量。"
+      "LSUIElement": true
     }
   },
   "updates": {
