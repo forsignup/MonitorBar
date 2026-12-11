@@ -1,7 +1,10 @@
 package main
 
 import (
+	"encoding/json"
+	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -9,7 +12,6 @@ import (
 
 	"github.com/binaryify/MonitorBar/internal/display"
 	"github.com/binaryify/MonitorBar/internal/mediakeys"
-	"github.com/binaryify/MonitorBar/internal/mitv"
 	"github.com/binaryify/MonitorBar/internal/usage"
 )
 
@@ -43,8 +45,8 @@ func testStore(t *testing.T, states ...*displayState) *store {
 			st.monitor.Identity = st.id
 		}
 		st.lastBuiltin = -1
-		// Unit tests never probe the system: no scan, no DDC transaction.
-		st.lanStarted, st.ddcStarted = true, true
+		// Unit tests never probe the system: no DDC transaction.
+		st.ddcStarted = true
 		s.displays[st.id] = st
 		s.order = append(s.order, st.id)
 	}
@@ -106,8 +108,8 @@ func TestSwitchTargetChangesOnlyTheTarget(t *testing.T) {
 
 func TestSwitcher(t *testing.T) {
 	a, b := testDisplay("a", "Mi Monitor", "HDMI"), testDisplay("b", "Second", "DP")
-	// The probes are done: selecting a display must not start a scan here.
-	a.lanStarted, a.ddcStarted, b.lanStarted, b.ddcStarted = true, true, true, true
+	// The probes are done: selecting a display must not start one here.
+	a.ddcStarted, b.ddcStarted = true, true
 	s := testStore(t, a, b)
 	p := &panel{s: s, maxContent: 640}
 	tt := ui.NewTester(p.view, panelWidth, 1100)
@@ -143,7 +145,7 @@ func TestSwitcher(t *testing.T) {
 // target falls back to the other one, and plugging it back selects it again
 // with its own settings.
 func TestRefreshMigratesAndRestoresTheTarget(t *testing.T) {
-	prefs := &settings{SoftBrightness: 64, Warmth: 35, NetworkHost: "192.168.1.20",
+	prefs := &settings{SoftBrightness: 64, Warmth: 35,
 		FollowMin: 15, FollowMax: 85, DayScene: "day", NightScene: "night",
 		Monitors: map[string]*monitorPrefs{}}
 	builtin := prefs.legacyPrefs()
@@ -160,7 +162,7 @@ func TestRefreshMigratesAndRestoresTheTarget(t *testing.T) {
 	if prefs.Version != settingsVersion {
 		t.Fatalf("version = %d after the migration", prefs.Version)
 	}
-	if got := prefs.Monitors["a"]; got == nil || got.SoftBrightness != 64 || got.Warmth != 35 || got.NetworkHost != "192.168.1.20" {
+	if got := prefs.Monitors["a"]; got == nil || got.SoftBrightness != 64 || got.Warmth != 35 {
 		t.Fatalf("first display = %+v", got)
 	}
 	if got := prefs.Monitors["b"]; got == nil || got.SoftBrightness != 100 {
@@ -266,38 +268,6 @@ func TestUniquePanelRecordFollowsTheDisplay(t *testing.T) {
 	}
 	if got["0001:0002:00000003@b"].SoftBrightness != 100 {
 		t.Errorf("the second display took the record: %v", got["0001:0002:00000003@b"].SoftBrightness)
-	}
-}
-
-func TestPairingAfterAFailedProbe(t *testing.T) {
-	a, b := testDisplay("a", "Alpha", "HDMI"), testDisplay("b", "Beta", "DP")
-	s := testStore(t, a, b)
-	s.selectTarget("b")
-	b.prefs.NetworkHost = "192.168.1.10"
-	b.lanFailed = true
-	s.devices = []mitv.Device{{Host: "192.168.1.11", Name: "Beta"}}
-	if !s.unpaired() {
-		t.Error("a paired address that no longer answers can't be replaced")
-	}
-	if free := s.freeDevices(); len(free) != 1 || free[0].Host != "192.168.1.11" {
-		t.Errorf("free devices = %v", free)
-	}
-	b.lanFailed = false
-	if s.unpaired() {
-		t.Error("a paired display is offered a new device without a failed probe")
-	}
-}
-
-func TestApplyLinkRefusesAnotherDisplaysDevice(t *testing.T) {
-	a, b := testDisplay("a", "Alpha", "HDMI"), testDisplay("b", "Beta", "DP")
-	a.prefs.NetworkHost = "192.168.1.10"
-	s := testStore(t, a, b)
-	s.applyLink(b, mitv.New("192.168.1.10"), nil, 0, nil)
-	if b.link != nil || !b.lanFailed {
-		t.Errorf("link %v, failed %v", b.link, b.lanFailed)
-	}
-	if b.prefs.NetworkHost != "" {
-		t.Errorf("the refused device was paired: %q", b.prefs.NetworkHost)
 	}
 }
 
@@ -436,46 +406,6 @@ func TestSoundDisplayTakesTheVolumeKeys(t *testing.T) {
 	}
 }
 
-func TestPairingOffersFreeDevices(t *testing.T) {
-	a, b := testDisplay("a", "Alpha", "HDMI"), testDisplay("b", "Beta", "DP")
-	b.lanStarted, b.ddcStarted = true, true // don't let the overview start a scan
-	s := testStore(t, a, b)
-	s.selectTarget("b")
-	s.devices = []mitv.Device{
-		{Host: "192.168.1.10", Name: "Alpha"},
-		{Host: "192.168.1.11", Name: "Someone Else"},
-	}
-	if !s.unpaired() {
-		t.Fatal("the target is paired before choosing")
-	}
-	free := s.freeDevices()
-	if len(free) != 2 {
-		t.Fatalf("free devices = %v", free)
-	}
-	p := &panel{s: s, maxContent: 640}
-	tt := ui.NewTester(p.view, panelWidth, 1100)
-	tt.SetLocale(testLocale)
-	for range 3 {
-		tt.Frame()
-	}
-	if !tt.HasText("配对局域网遥控") || !tt.HasText("Someone Else · 192.168.1.11") {
-		t.Fatalf("no pairing card in %q", tt.Texts())
-	}
-	if err := tt.Click("Someone Else · 192.168.1.11"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if b.prefs.NetworkHost != "192.168.1.11" {
-		t.Errorf("paired with %q", b.prefs.NetworkHost)
-	}
-	if b.link == nil || b.link.Host != "192.168.1.11" || len(b.inputs) != 0 {
-		t.Errorf("link %v, inputs %v", b.link, b.inputs)
-	}
-	if tt.HasText("配对局域网遥控") {
-		t.Error("the card stayed after pairing")
-	}
-}
-
 func TestFooterSaysSoftwareOnlyWithSeveral(t *testing.T) {
 	a, b := testDisplay("a", "Alpha", "HDMI"), testDisplay("b", "Beta", "DP")
 	s := testStore(t, a, b)
@@ -500,14 +430,209 @@ func TestFooterSaysSoftwareOnlyWithSeveral(t *testing.T) {
 	}
 }
 
-func TestFreeDevicesSkipsTheOtherDisplays(t *testing.T) {
-	a, b := testDisplay("a", "Alpha", "HDMI"), testDisplay("b", "Beta", "DP")
-	a.prefs.NetworkHost = "192.168.1.10"
-	s := testStore(t, a, b)
-	s.selectTarget("b")
-	s.devices = []mitv.Device{{Host: "192.168.1.10", Name: "Alpha"}, {Host: "192.168.1.11", Name: "Gamma"}}
-	free := s.freeDevices()
-	if len(free) != 1 || free[0].Host != "192.168.1.11" {
-		t.Errorf("free devices = %v", free)
+// A launch uses the detection result saved last time: the panel knows the
+// channels and their values without probing the monitor again.
+func TestSavedDetectionIsReused(t *testing.T) {
+	prefs := &settings{Version: settingsVersion, Selected: "a",
+		DayStart: "07:00", NightStart: "19:00", DayScene: "day", NightScene: "night",
+		Monitors: map[string]*monitorPrefs{
+			"a": {
+				SoftBrightness: 100,
+				DayScene:       "day", NightScene: "night",
+				Probe: &monitorProbe{
+					DDC: &ddcProbe{
+						Supported: true, Brightness: 60, BrightnessMax: 100,
+						Volume: 40, VolumeMax: 50, HasVolume: true, Input: 0x11,
+						Inputs: []display.Source{{ID: 0x0F, Name: "DP"}, {ID: 0x11, Name: "HDMI 1"}},
+						Controls: []ddcControl{
+							{Code: int(display.VCPContrast), Value: 50, Max: 100},
+						},
+					},
+				},
+			},
+		}}
+	monitor := display.Monitor{Identity: "a", Name: "Alpha", Connection: "HDMI"}
+	s := &store{
+		prefs: prefs, displays: map[string]*displayState{},
+		allDisplays:       func() []display.Monitor { return []display.Monitor{monitor} },
+		targetDisplay:     func() display.Monitor { return monitor },
+		builtinBrightness: func() (float64, bool) { return 0, false },
+	}
+	s.refreshDisplays()
+	st := s.targetState()
+	if !st.ddcKnown || !st.ddcSupported {
+		t.Fatalf("DDC known %v supported %v", st.ddcKnown, st.ddcSupported)
+	}
+	if !st.hasBrightness || st.brightness != 60 {
+		t.Errorf("backlight %v (has %v), want 60", st.brightness, st.hasBrightness)
+	}
+	if st.maxima[display.VCPBrightness] != 100 || st.maxima[display.VCPVolume] != 50 {
+		t.Errorf("maxima = %v", st.maxima)
+	}
+	if len(st.ddcInputs) != 2 || len(st.controls) != 1 || st.controls[0].value != 50 {
+		t.Errorf("DDC inputs %v, controls %v", st.ddcInputs, st.controls)
+	}
+	if !st.hasVolume || st.volume != 40 || st.input != 0x11 {
+		t.Errorf("volume %v (has %v), input %#x; want the saved 40 and 0x11", st.volume, st.hasVolume, st.input)
+	}
+	if st.probingDDC {
+		t.Error("the cached result still says detecting")
+	}
+
+	s.detectNew()
+	if st.probingDDC || st.ddcOpening {
+		t.Error("detectNew probed a monitor whose result was saved")
+	}
+}
+
+// The detection result round-trips through the settings file.
+func TestDetectionIsSavedAndReloaded(t *testing.T) {
+	p := defaultMonitorPrefs()
+	prefs := &settings{Version: settingsVersion, Monitors: map[string]*monitorPrefs{"a": &p},
+		DayStart: "07:00", NightStart: "19:00", DayScene: "day", NightScene: "night"}
+	st := &displayState{
+		id: "a", monitor: display.Monitor{Identity: "a", Name: "Alpha"}, prefs: &p,
+		ddcKnown: true, ddcSupported: true, hasBrightness: true, brightness: 72,
+		maxima:    map[byte]int{display.VCPBrightness: 100, display.VCPVolume: 100},
+		ddcVolume: true, ddcVolumeValue: 44, input: 0x11,
+		ddcInputs: []display.Source{{ID: 0x0F, Name: "DP"}, {ID: 0x11, Name: "HDMI 1"}},
+		controls:  []control{{code: display.VCPContrast, label: func() string { return "Contrast" }, value: 55, max: 100}},
+		volume:    33, hasVolume: true,
+	}
+	s := &store{prefs: prefs}
+	s.saveProbe(st)
+	if !s.dirty {
+		t.Error("saving a detection did not dirty the settings")
+	}
+	data, err := json.Marshal(prefs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored settings
+	if err := json.Unmarshal(data, &restored); err != nil {
+		t.Fatal(err)
+	}
+	got := restored.Monitors["a"].Probe
+	if got == nil || got.DDC == nil {
+		t.Fatalf("saved probe = %+v", got)
+	}
+	if d := got.DDC; !d.Supported || d.Brightness != 72 || !d.HasVolume || d.Volume != 44 ||
+		len(d.Inputs) != 2 || len(d.Controls) != 1 || d.Controls[0].Value != 55 || d.Input != 0x11 {
+		t.Errorf("DDC probe = %+v", d)
+	}
+
+	// The next launch reads it back without probing.
+	next := &displayState{id: "a", monitor: st.monitor, prefs: restored.Monitors["a"]}
+	s.loadProbe(next)
+	if !next.ddcSupported || next.brightness != 72 || next.volume != 44 {
+		t.Errorf("reloaded state: supported %v brightness %v volume %v",
+			next.ddcSupported, next.brightness, next.volume)
+	}
+}
+
+// A probe that failed on its own must not replace the saved success: an
+// asleep or busy monitor answers nothing for a while, and the next launch
+// would reuse the failure. A detection the user asked for replaces it even
+// failed; with nothing saved before, the failure is kept, so a monitor that
+// never answers is not probed at every launch.
+func TestFailedProbeKeepsSavedSuccess(t *testing.T) {
+	st := testDisplay("a", "Alpha", "HDMI")
+	st.prefs.Probe = &monitorProbe{DDC: &ddcProbe{Supported: true, Brightness: 72, BrightnessMax: 100}}
+	never := testDisplay("b", "Beta", "DP")
+	s := testStore(t, st, never)
+	err := errors.New("display: no DDC/CI answer")
+
+	s.applyDDCResult(st, st.gen, nil, ddcReading{}, err, false)
+	if st.ddcSupported {
+		t.Error("the state still says the channel answers")
+	}
+	if !savedSuccess(st) {
+		t.Error("the failed probe replaced the saved success")
+	}
+
+	s.applyDDCResult(never, never.gen, nil, ddcReading{}, err, false)
+	if d := never.prefs.Probe; d == nil || d.DDC == nil || d.DDC.Supported {
+		t.Errorf("nothing was saved before, so the failure should be kept: %+v", d)
+	}
+
+	s.applyDDCResult(st, st.gen, nil, ddcReading{}, err, true)
+	if d := st.prefs.Probe; d == nil || d.DDC == nil || d.DDC.Supported {
+		t.Errorf("the manual detection did not record the failure: %+v", d)
+	}
+}
+
+// An asleep display is not probed on its own: a turned-off monitor may not
+// answer, and the wake probes again. A detection the user asked for goes
+// ahead whatever the display's state.
+func TestAsleepDisplayWaitsForWake(t *testing.T) {
+	st := testDisplay("a", "Alpha", "HDMI")
+	s := testStore(t, st)
+	st.ddcStarted = false // testStore marks the probes done; let startDDC decide
+	asleep := true
+	s.displayAsleep = func(display.Monitor) bool { return asleep }
+	s.openChannel = func(display.Monitor) (*display.DDC, error) {
+		select {} // never answers: the test asserts the start, not the result
+	}
+
+	s.detectNew()
+	if st.ddcStarted || st.probingDDC {
+		t.Error("the asleep display was probed")
+	}
+
+	asleep = false
+	s.detectNew()
+	if !st.ddcStarted || !st.probingDDC {
+		t.Error("the awake display was not probed")
+	}
+
+	asleep = true
+	s.detect() // the menu's detect: asked for, so it goes ahead
+	if !st.ddcStarted || !st.probingDDC {
+		t.Error("the manual detection skipped the asleep display")
+	}
+}
+
+// A file written by a version with the LAN remote still carries its keys:
+// they are ignored on load, and the next save drops them.
+func TestOldNetworkKeysAreDropped(t *testing.T) {
+	data := []byte(`{
+		"version": 2,
+		"networkHost": "192.168.1.20",
+		"devices": [{"host": "192.168.1.20", "name": "Beta"}],
+		"monitors": {"a": {"softBrightness": 64, "networkHost": "192.168.1.20",
+			"probe": {"ddc": {"supported": true, "brightness": 60},
+				"lan": {"supported": true, "volume": 30}}}}
+	}`)
+	var s settings
+	if err := json.Unmarshal(data, &s); err != nil {
+		t.Fatal(err)
+	}
+	p := s.Monitors["a"]
+	if p == nil || p.SoftBrightness != 64 || p.Probe == nil || p.Probe.DDC == nil || p.Probe.DDC.Brightness != 60 {
+		t.Fatalf("record = %+v", p)
+	}
+	out, err := json.Marshal(&s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []string{"networkHost", "devices", `"lan"`} {
+		if strings.Contains(string(out), gone) {
+			t.Errorf("the saved file still carries %q: %s", gone, out)
+		}
+	}
+}
+
+// A change made before the DDC/CI channel opens is queued for when it does.
+func TestLazyDDCQueuesWrites(t *testing.T) {
+	st := testDisplay("a", "Alpha", "HDMI")
+	st.ddcKnown, st.ddcSupported = true, true
+	st.maxima = map[byte]int{display.VCPBrightness: 100}
+	s := testStore(t, st) // its probes are done, so no goroutine opens the channel
+	s.setBrightnessFor(st, 55)
+	if st.brightness != 55 {
+		t.Errorf("backlight = %v, want 55", st.brightness)
+	}
+	if got := st.pendingDDC[display.VCPBrightness]; got != 55 {
+		t.Errorf("queued backlight = %d, want 55", got)
 	}
 }

@@ -62,17 +62,29 @@ type displayState struct {
 	hasVolume bool
 	unmuted   float64 // the volume to go back to from mute, 0 when not muted
 
-	// DDC/CI, when the monitor answers it: hardware brightness, inputs and
+	// The last detection's result, kept in the settings: a launch reuses it
+	// instead of probing the monitor again. The channels themselves open
+	// when they are first used.
+	ddcKnown     bool
+	ddcSupported bool
+	ddcOpening   bool // a lazy open is in flight, silent in the panel
+
+	// DDC/CI, when the monitor answers it: hardware brightness, inputs,
 	// volume, and picture controls.
-	ddc           *display.DDC
-	probingDDC    bool
-	hardwareError error // why DDC/CI is unavailable, nil before the probe
-	brightness    float64
-	hasBrightness bool
-	ddcInputs     []display.Source
-	ddcVolume     bool
-	controls      []control
-	maxima        map[byte]int // the range of each VCP code
+	ddc            *display.DDC
+	probingDDC     bool
+	hardwareError  error // why DDC/CI is unavailable, nil when it answers
+	brightness     float64
+	hasBrightness  bool
+	ddcInputs      []display.Source
+	ddcVolume      bool
+	ddcVolumeValue float64
+	controls       []control
+	maxima         map[byte]int // the range of each VCP code
+
+	// pendingDDC are the writes waiting for the channel to open, in the
+	// codes' own values (not percentages).
+	pendingDDC map[byte]int
 
 	// Following the built-in display: its brightness last seen (-1 before
 	// any), and the backlight being eased toward.
@@ -80,7 +92,7 @@ type displayState struct {
 	followTarget float64
 	easing       bool
 
-	// The probes in flight, which the UI flags don't tell apart from those
+	// The probe in flight, which the UI flags don't tell apart from those
 	// merely queued, and a generation that changes when the display is
 	// replugged so a stale probe's result is dropped.
 	ddcStarted bool
@@ -140,6 +152,10 @@ type store struct {
 	allDisplays       func() []display.Monitor
 	targetDisplay     func() display.Monitor
 	builtinBrightness func() (float64, bool)
+	// Whether a display is turned off, and the DDC/CI channel opener: fixed
+	// in tests that put fake monitors to sleep or probe them.
+	displayAsleep func(m display.Monitor) bool
+	openChannel   func(m display.Monitor) (*display.DDC, error)
 }
 
 // control is a picture setting the monitor offers over DDC/CI.
@@ -160,7 +176,20 @@ var controlCatalog = []struct {
 	{display.VCPBlueGain, locales.ControlBlueGain},
 }
 
+// controlLabel names a picture control from the catalog, nil when the code
+// is no longer listed there.
+func controlLabel(code byte) func() string {
+	for _, c := range controlCatalog {
+		if c.code == code {
+			return c.label
+		}
+	}
+	return nil
+}
+
 func newStore() *store {
+	// This fork's mygo.json has no updates feed, so Enabled is false: no update
+	// is ever checked, offered or installed from upstream's releases.
 	s := &store{
 		prefs:             loadSettings(),
 		tracker:           usage.Open(filepath.Join(dataDir(), "usage.json")),
@@ -261,7 +290,7 @@ func (s *store) selectTarget(id string) {
 		s.prefs.Selected, s.dirty = monitorKey(st.monitor), true
 	}
 	st := s.targetState()
-	s.detectState(st)
+	s.detectState(st, false)
 	s.redraw()
 }
 
@@ -501,9 +530,10 @@ func (s *store) selectInput(src display.Source) { s.selectInputFor(s.targetState
 
 func (s *store) selectInputFor(st *displayState, src display.Source) {
 	st.input = src.ID
-	if st.ddc != nil {
-		st.ddc.Set(display.VCPInput, src.ID)
-	}
+	s.saveProbe(st)
+	// The input goes over DDC/CI, opening the channel first when the last
+	// detection found it.
+	s.writeDDC(st, display.VCPInput, src.ID)
 }
 
 // stepVolume moves the volume by delta points, when it can be set.
@@ -540,6 +570,7 @@ func (s *store) setVolumeFor(st *displayState, percent float64) {
 		st.unmuted = 0
 	}
 	st.volume = percent
+	s.saveProbe(st)
 	s.setDDCFor(st, display.VCPVolume, percent)
 }
 
@@ -547,41 +578,160 @@ func (s *store) setVolumeFor(st *displayState, percent float64) {
 
 // probeDDC looks for DDC/CI on the target, in the background. A monitor
 // that doesn't answer simply gets no DDC controls.
-func (s *store) probeDDC() { s.startDDC(s.targetState()) }
+func (s *store) probeDDC() { s.startDDC(s.targetState(), false) }
 
-func (s *store) startDDC(st *displayState) {
-	if st.ddcStarted || st.monitor.Builtin {
-		if st.monitor.Builtin {
-			st.probingDDC = false
+// startDDC probes a monitor's DDC/CI channel, showing it in the panel. A
+// result saved by the last detection is reused unless force asks again.
+func (s *store) startDDC(st *displayState, force bool) {
+	if st.monitor.Builtin {
+		st.probingDDC = false
+		return
+	}
+	if !force && (st.ddcOpening || st.ddcStarted || st.ddcKnown) {
+		return
+	}
+	// A display the system turned off may not answer DDC/CI: probing it now
+	// would fail for nothing, and the wake probes again. A detection the
+	// user asked for goes ahead, whatever the display's state.
+	if !force && s.asleep(st.monitor) {
+		return
+	}
+	s.openDDC(st, force, true)
+}
+
+// asleep tells whether the system turned a display off.
+func (s *store) asleep(m display.Monitor) bool {
+	if s.displayAsleep != nil {
+		return s.displayAsleep(m)
+	}
+	return m.Asleep()
+}
+
+// openChannelFor opens a monitor's DDC/CI channel.
+func (s *store) openChannelFor(m display.Monitor) (*display.DDC, error) {
+	if s.openChannel != nil {
+		return s.openChannel(m)
+	}
+	return m.OpenDDC()
+}
+
+// ensureDDC opens the DDC/CI channel when something needs it, silently: the
+// last detection already said it answers. Writes made before the channel
+// opens are queued.
+func (s *store) ensureDDC(st *displayState) {
+	if st.ddc != nil || st.ddcOpening || st.ddcStarted || !st.ddcSupported {
+		return
+	}
+	s.openDDC(st, false, false)
+}
+
+// openDDC opens the channel in the background. A forced probe reads the
+// controls again; a lazy open of a known channel only refreshes its values.
+func (s *store) openDDC(st *displayState, force, show bool) {
+	st.ddcStarted, st.ddcOpening = true, true
+	if show {
+		st.probingDDC = true
+	}
+	if force {
+		if old := st.ddc; old != nil {
+			st.ddc = nil
+			go old.Close()
+		}
+	}
+	m, gen := st.monitor, st.gen
+	full, manual := force || !st.ddcKnown, force
+	go func() {
+		d, err := s.openChannelFor(m)
+		var r ddcReading
+		if err == nil {
+			r = readDDC(d, m.Name, full)
+		}
+		s.post(func() { s.applyDDCResult(st, gen, d, r, err, manual) })
+	}()
+}
+
+// applyDDCResult takes a finished open or probe on the main thread. manual
+// says the user asked for the detection: its result is kept even when it
+// failed.
+func (s *store) applyDDCResult(st *displayState, gen int, d *display.DDC, r ddcReading, err error, manual bool) {
+	if s.displays[st.id] != st || st.gen != gen {
+		if d != nil {
+			go d.Close()
 		}
 		return
 	}
-	st.ddcStarted, st.probingDDC = true, true
-	if old := st.ddc; old != nil {
-		st.ddc = nil
-		go old.Close()
-	}
-	m, gen := st.monitor, st.gen
-	go func() {
-		d, err := m.OpenDDC()
-		var r ddcReading
-		if err == nil {
-			r = readDDC(d, m.Name, true)
+	st.ddcOpening, st.probingDDC = false, false
+	st.ddcKnown = true
+	if err != nil {
+		st.ddcSupported, st.hardwareError = false, err
+		if st.ddc != nil {
+			old := st.ddc
+			st.ddc = nil
+			go old.Close()
 		}
-		s.post(func() {
-			if s.displays[st.id] != st || st.gen != gen {
-				if d != nil {
-					go d.Close()
+		st.hasBrightness, st.ddcVolume, st.ddcInputs, st.controls, st.maxima = false, false, nil, nil, nil
+		st.pendingDDC = nil
+		// A failure found on its own must not replace the last success: an
+		// asleep or busy monitor answers nothing for a while, and the next
+		// launch would reuse the failure. A detection the user asked for is
+		// kept either way; with no success saved before, the failure is kept
+		// too, so a monitor that never answers is not probed at every launch.
+		if manual || !savedSuccess(st) {
+			s.saveProbe(st)
+		}
+		// Without a backlight, the period's scene falls back to software
+		// dimming once the probe is known to have failed.
+		s.autoCheck()
+		return
+	}
+	st.ddcSupported, st.hardwareError = true, nil
+	st.ddc = d
+	pending := st.pendingDDC
+	s.applyDDCFor(st, r)
+	if len(pending) > 0 {
+		// Something was changed while the channel was opening: keep that
+		// value, not the one the monitor reported before the write.
+		s.restorePending(st, pending)
+		st.pendingDDC = pending
+		s.flushDDC(st)
+		s.saveProbe(st)
+	}
+	s.autoCheck()
+}
+
+// flushDDC sends the writes queued while the channel was opening.
+func (s *store) flushDDC(st *displayState) {
+	if st.ddc == nil || len(st.pendingDDC) == 0 {
+		return
+	}
+	pending := st.pendingDDC
+	st.pendingDDC = nil
+	for code, value := range pending {
+		st.ddc.Set(code, value)
+	}
+}
+
+// restorePending puts queued writes back over the values the probe just
+// read, so the panel doesn't jump back to the old ones.
+func (s *store) restorePending(st *displayState, pending map[byte]int) {
+	for code, value := range pending {
+		switch code {
+		case display.VCPBrightness:
+			limit := max(st.maxima[code], 100)
+			st.brightness, st.hasBrightness = float64(value)*100/float64(limit), true
+		case display.VCPVolume:
+			limit := max(st.maxima[code], 100)
+			st.volume, st.hasVolume = float64(value)*100/float64(limit), true
+		case display.VCPInput:
+			st.input = value
+		default:
+			for i := range st.controls {
+				if st.controls[i].code == code {
+					st.controls[i].value = float64(value)
 				}
-				return
 			}
-			st.ddcStarted, st.probingDDC = false, false
-			st.hardwareError = err
-			st.ddc = d
-			s.applyDDCFor(st, r)
-			s.autoCheck()
-		})
-	}()
+		}
+	}
 }
 
 // probeJob is one non-target display's pending probe, taken on the main
@@ -590,6 +740,8 @@ type probeJob struct {
 	st      *displayState
 	gen     int
 	monitor display.Monitor
+	full    bool
+	manual  bool // the user asked for the detection: its result is kept even failed
 	ddc     bool
 }
 
@@ -598,23 +750,12 @@ type probeJob struct {
 func (s *store) probeStateSync(j probeJob) {
 	st := j.st
 	if j.ddc {
-		d, err := j.monitor.OpenDDC()
+		d, err := s.openChannelFor(j.monitor)
 		var r ddcReading
 		if err == nil {
-			r = readDDC(d, j.monitor.Name, true)
+			r = readDDC(d, j.monitor.Name, j.full)
 		}
-		s.post(func() {
-			if s.displays[st.id] != st || st.gen != j.gen {
-				if d != nil {
-					go d.Close()
-				}
-				return
-			}
-			st.ddcStarted, st.probingDDC = false, false
-			st.hardwareError, st.ddc = err, d
-			s.applyDDCFor(st, r)
-			s.autoCheck()
-		})
+		s.post(func() { s.applyDDCResult(st, j.gen, d, r, err, j.manual) })
 	}
 }
 
@@ -667,7 +808,7 @@ func (s *store) applyDDCFor(st *displayState, r ddcReading) {
 		st.brightness, st.hasBrightness = v, true
 	}
 	if v, ok := percent(display.VCPVolume); ok {
-		st.ddcVolume = true
+		st.ddcVolume, st.ddcVolumeValue = true, v
 		st.volume, st.hasVolume = v, true
 	}
 	if r.refreshed {
@@ -677,6 +818,7 @@ func (s *store) applyDDCFor(st *displayState, r ddcReading) {
 				st.controls[i].value = float64(v[0])
 			}
 		}
+		s.saveProbe(st)
 		return
 	}
 	st.ddcInputs = r.inputs
@@ -687,6 +829,7 @@ func (s *store) applyDDCFor(st *displayState, r ddcReading) {
 			st.controls = append(st.controls, control{code: c.code, label: c.label, value: float64(v[0]), max: v[1]})
 		}
 	}
+	s.saveProbe(st)
 }
 
 // applyInput highlights the input the monitor reports, when it is one of
@@ -738,21 +881,125 @@ func (s *store) setBrightnessFor(st *displayState, percent float64) {
 func (s *store) setDDC(code byte, percent float64) { s.setDDCFor(s.targetState(), code, percent) }
 
 func (s *store) setDDCFor(st *displayState, code byte, percent float64) {
-	if st.ddc == nil {
-		return
-	}
 	max := st.maxima[code]
 	if max == 0 {
 		max = 100
 	}
-	st.ddc.Set(code, int(math.Round(percent/100*float64(max))))
+	s.writeDDC(st, code, int(math.Round(percent/100*float64(max))))
+	s.saveProbe(st)
 }
+
+// writeDDC sends a value in the code's own range, opening the channel first
+// when the last detection found one. A write made meanwhile is queued.
+func (s *store) writeDDC(st *displayState, code byte, value int) {
+	if st.ddc != nil {
+		st.ddc.Set(code, value)
+		return
+	}
+	if !hasDDC(st) {
+		return
+	}
+	if st.pendingDDC == nil {
+		st.pendingDDC = map[byte]int{}
+	}
+	st.pendingDDC[code] = value
+	s.ensureDDC(st)
+}
+
+// hasDDC reports a DDC/CI channel: open now, or found by the last detection.
+func hasDDC(st *displayState) bool { return st.ddc != nil || st.ddcSupported }
 
 func (s *store) setControl(i int) { s.setControlFor(s.targetState(), i) }
 
 func (s *store) setControlFor(st *displayState, i int) {
-	if st.ddc != nil && i >= 0 && i < len(st.controls) {
-		st.ddc.Set(st.controls[i].code, int(math.Round(st.controls[i].value)))
+	if i < 0 || i >= len(st.controls) {
+		return
+	}
+	ctl := st.controls[i]
+	s.writeDDC(st, ctl.code, int(math.Round(ctl.value)))
+	s.saveProbe(st)
+}
+
+// MARK: Detection results
+
+// savedSuccess reports whether the settings hold a detection that found the
+// DDC/CI channel: a probe that failed on its own must not replace it.
+func savedSuccess(st *displayState) bool {
+	p := st.prefs
+	return p != nil && p.Probe != nil && p.Probe.DDC != nil && p.Probe.DDC.Supported
+}
+
+// saveProbe keeps a monitor's detection result in its settings record, so
+// the next launch uses it instead of probing the display again.
+func (s *store) saveProbe(st *displayState) {
+	if st.prefs == nil || st.monitor.Builtin || !st.ddcKnown {
+		return
+	}
+	p := st.prefs.Probe
+	if p == nil {
+		p = &monitorProbe{}
+		st.prefs.Probe = p
+	}
+	if st.ddcKnown {
+		d := &ddcProbe{Supported: st.ddcSupported, Input: st.input}
+		if st.ddcSupported {
+			d.Brightness = st.brightness
+			d.BrightnessMax = st.maxima[display.VCPBrightness]
+			d.Volume = st.ddcVolumeValue
+			d.VolumeMax = st.maxima[display.VCPVolume]
+			d.HasVolume = st.ddcVolume
+			d.Inputs = slices.Clone(st.ddcInputs)
+			for _, c := range st.controls {
+				d.Controls = append(d.Controls, ddcControl{Code: int(c.code), Value: c.value, Max: c.max})
+			}
+		}
+		p.DDC = d
+	}
+	s.dirty = true
+}
+
+// loadProbe takes a saved detection result, so the launch doesn't probe the
+// display again. The channels open when they are first used.
+func (s *store) loadProbe(st *displayState) {
+	st.ddcKnown, st.ddcSupported = false, false
+	st.hasBrightness, st.ddcVolume, st.ddcInputs, st.controls, st.maxima = false, false, nil, nil, nil
+	st.brightness, st.ddcVolumeValue, st.input = 0, 0, 0
+	st.volume, st.hasVolume = 0, false
+	st.hardwareError, st.pendingDDC = nil, nil
+	if st.monitor.Builtin || st.prefs == nil || st.prefs.Probe == nil {
+		return
+	}
+	p := st.prefs.Probe
+	if d := p.DDC; d != nil {
+		st.ddcKnown, st.ddcSupported = true, d.Supported
+		st.input = d.Input
+		if d.Supported {
+			if st.maxima == nil {
+				st.maxima = map[byte]int{}
+			}
+			st.brightness, st.hasBrightness = d.Brightness, d.BrightnessMax > 0
+			if d.BrightnessMax > 0 {
+				st.maxima[display.VCPBrightness] = d.BrightnessMax
+			}
+			st.ddcVolume, st.ddcVolumeValue = d.HasVolume, d.Volume
+			if d.VolumeMax > 0 {
+				st.maxima[display.VCPVolume] = d.VolumeMax
+			}
+			st.ddcInputs = slices.Clone(d.Inputs)
+			for _, c := range d.Controls {
+				label := controlLabel(byte(c.Code))
+				if label == nil {
+					continue
+				}
+				st.controls = append(st.controls, control{code: byte(c.Code), label: label, value: c.Value, max: c.Max})
+				st.maxima[byte(c.Code)] = c.Max
+			}
+			if st.ddcVolume {
+				st.volume, st.hasVolume = d.Volume, true
+			}
+		} else {
+			st.hardwareError = display.ErrNoHardwareControl
+		}
 	}
 }
 
@@ -1075,10 +1322,11 @@ func (s *store) refreshDisplays() {
 			id = fmt.Sprintf("%s#%d", id, len(order))
 		}
 		st := s.displays[id]
-		if st == nil {
-			st = &displayState{id: id, probingDDC: !m.Builtin, lastBuiltin: -1}
+		fresh := st == nil
+		if fresh {
+			st = &displayState{id: id, lastBuiltin: -1}
 		}
-		changed := !st.monitor.Same(m)
+		changed := fresh || !st.monitor.Same(m)
 		st.id, st.monitor = id, m
 		st.prefs = assigned[key]
 		// Modes can change without the handle changing (a resolution changed
@@ -1086,9 +1334,16 @@ func (s *store) refreshDisplays() {
 		st.modes = m.Modes()
 		st.current, st.hasCurrent = m.CurrentMode()
 		if changed {
+			// A different handle makes the live channels stale; the saved
+			// detection result is what the panel shows until one is needed.
 			st.gen++
 			st.ddcStarted = false
-			st.probingDDC = !m.Builtin
+			st.probingDDC, st.ddcOpening = false, false
+			if st.ddc != nil {
+				go st.ddc.Close()
+				st.ddc = nil
+			}
+			s.loadProbe(st)
 		}
 		next[id], order = st, append(order, id)
 	}
@@ -1149,7 +1404,7 @@ func (s *store) displaysChanged() {
 	for _, st := range s.stateList() {
 		s.applyGammaFor(st)
 	}
-	s.detect()
+	s.detectNew()
 	// A display that comes back whose last period is the other one catches
 	// up at once, not at the next timer tick.
 	s.autoCheck()
@@ -1160,11 +1415,26 @@ func (s *store) panelOpened() {
 	s.refreshDDCFor(s.targetState())
 }
 
-// detect looks for every control channel again: the target at once, the
-// other displays serially in the background.
-func (s *store) detect() {
+// detect probes every control channel again, as the menu asks: the target at
+// once, the other displays serially in the background. The results replace
+// the saved ones.
+func (s *store) detect() { s.probeDisplays(true) }
+
+// detectNew probes only what was never detected: a first launch, or a
+// monitor plugged in for the first time. Saved results are reused.
+func (s *store) detectNew() { s.probeDisplays(false) }
+
+func (s *store) probeDisplays(force bool) {
+	if force {
+		for _, st := range s.stateList() {
+			// Let results already in flight go: this probe replaces them.
+			st.gen++
+			st.ddcStarted = false
+			st.probingDDC, st.ddcOpening = false, false
+		}
+	}
 	target := s.targetState()
-	s.detectState(target)
+	s.detectState(target, force)
 	var jobs []probeJob
 	for _, id := range s.order {
 		if id == target.id {
@@ -1174,13 +1444,16 @@ func (s *store) detect() {
 		if st == nil || st.monitor.Builtin {
 			continue
 		}
-		j := probeJob{st: st, gen: st.gen, monitor: st.monitor}
-		if !st.ddcStarted {
+		j := probeJob{st: st, gen: st.gen, monitor: st.monitor, full: force || !st.ddcKnown, manual: force}
+		if (force || !st.ddcKnown) && !st.ddcStarted && (force || !s.asleep(st.monitor)) {
 			st.ddcStarted, st.probingDDC, j.ddc = true, true, true
 		}
 		if j.ddc {
 			jobs = append(jobs, j)
 		}
+	}
+	if len(jobs) == 0 {
+		return
 	}
 	go func() {
 		for _, j := range jobs {
@@ -1190,8 +1463,8 @@ func (s *store) detect() {
 }
 
 // detectState looks for one display's channels, without blocking the panel.
-func (s *store) detectState(st *displayState) {
-	s.startDDC(st)
+func (s *store) detectState(st *displayState, force bool) {
+	s.startDDC(st, force)
 }
 
 func (s *store) recordUsage() {

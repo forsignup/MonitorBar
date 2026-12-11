@@ -12,9 +12,5 @@
     "infoPlist": {
       "LSUIElement": true
     }
-  },
-  "updates": {
-    "publicKey": "DxxxBNSL2DBX5bG0S9WaWASX7p4ZKIXhqP3dhBaTwVs=",
-    "github": "Binaryify/MonitorBar"
   }
 }

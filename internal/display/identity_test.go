@@ -52,6 +52,14 @@ func TestMatchIdentity(t *testing.T) {
 		{"two of the panel, neither matched", "0001:0002:00000003@c", []string{"0001:0002:00000003@a", "0001:0002:00000003@b"}, ""},
 		{"new panel", "0001:0002:00000009", []string{"0001:0002:00000003"}, ""},
 		{"nothing saved", "0001:0002:00000003", nil, ""},
+		// The EDID read falls back without a serial now and then: the panel
+		// is the same under either form of its serial.
+		{"serial lost since saving", "0001:0002:00000000", []string{"0001:0002:00000003"}, "0001:0002:00000003"},
+		{"serial read since saving", "0001:0002:00000003", []string{"0001:0002:00000000"}, "0001:0002:00000000"},
+		{"serial lost, port moved", "0001:0002:00000000@newport", []string{"0001:0002:00000003@oldport"}, "0001:0002:00000003@oldport"},
+		{"two serials, no match", "0001:0002:00000003", []string{"0001:0002:00000004", "0001:0002:00000005"}, ""},
+		{"two candidates, ambiguous", "0001:0002:00000000", []string{"0001:0002:00000003", "0001:0002:00000004"}, ""},
+		{"another model", "0001:0002:00000000", []string{"0001:0003:00000000"}, ""},
 	} {
 		if got := MatchIdentity(c.online, c.saved); got != c.want {
 			t.Errorf("%s: MatchIdentity(%q, %v) = %q, want %q", c.name, c.online, c.saved, got, c.want)

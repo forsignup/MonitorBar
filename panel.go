@@ -295,7 +295,7 @@ func (p *panel) footer(c *ui.Context) {
 	st := s.targetState()
 	text := ""
 	switch {
-	case st.ddc != nil:
+	case hasDDC(st):
 		text = locales.FooterDdc()
 	case st.probingDDC:
 		text = locales.FooterDetecting()
@@ -307,7 +307,7 @@ func (p *panel) footer(c *ui.Context) {
 		return
 	}
 	dot := ui.RGB(52, 199, 89)
-	if st.ddc == nil {
+	if !hasDDC(st) {
 		dot = ui.RGB(255, 204, 0)
 	}
 	ui.Row(c).Gap(6).Padding(12, 0).Children(func() {
